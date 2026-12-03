@@ -171,7 +171,7 @@ const SIM_SCRIPTS=[
 ];
 
 /* ---------- live source ---------- */
-const TAGCLS={wlan:'tg-w',ble:'tg-b',ids:'tg-r',sys:'tg-s'};
+const TAGCLS={wlan:'tg-w',ble:'tg-b',ids:'tg-r',sys:'tg-s',hw:'tg-a'};
 async function probeLive(){
   if(location.protocol==='file:')return false;
   try{const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),2500);
@@ -705,6 +705,9 @@ setInterval(()=>{if(S.mode==='live')pollLive()},1000);
 setInterval(()=>{if(S.mode==='live')updateStatus()},1000);
 (function evLoop(){if(S.mode==='sim'&&SIM&&!S.paused){simEvent();if(Math.random()<.3)simEvent()}setTimeout(evLoop,REDUCE?900:rnd(90,420))})();
 addEventListener('resize',()=>{drawChan();drawGauge();TEL.forEach((t,i)=>spark($('#tc'+i),t.hist,t.col||COL.mid));const d=S.byId.get(S.sel);if(d)drawHist(d)});
+
+/* ---------- shared with hw.js ---------- */
+window.SPECTRA={COL,fit,alpha,esc,MONO,SANS,REDUCE,log,isPaused:()=>S.paused};
 
 /* ---------- boot ---------- */
 (async()=>{

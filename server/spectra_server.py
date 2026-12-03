@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """SPECTRA local sensor.
 
-Scans Wi-Fi and Bluetooth LE on this machine and serves the dashboard with a
+Scans Wi-Fi and Bluetooth LE on this machine, listens to USB serial devices
+(LoRa boards, GNSS receivers, IMUs...) and serves the dashboard with a
 small JSON API. Nothing is written to disk and, by default, the server only
 listens on 127.0.0.1.
 
@@ -24,6 +25,8 @@ sys.path.insert(0, HERE)
 
 import ble_scan  # noqa: E402
 import wifi_scan  # noqa: E402
+from hw import presets as hw_presets  # noqa: E402
+from hw.manager import HwManager  # noqa: E402
 
 PRUNE_AFTER = 15 * 60  # forget devices not seen for this many seconds
 
@@ -268,6 +271,7 @@ def housekeeping(hub):
 
 class Handler(SimpleHTTPRequestHandler):
     hub = None
+    hw = None
     allowed_hosts = None  # None disables the Host check
 
     def __init__(self, *args, **kwargs):
@@ -306,6 +310,14 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError:
                 since = 0
             return self._json(self.hub.state(since))
+        if u.path == "/api/hw":
+            try:
+                since = int(parse_qs(u.query).get("since", ["0"])[0] or 0)
+            except ValueError:
+                since = 0
+            return self._json(self.hw.snapshot(since))
+        if u.path == "/api/hw/presets":
+            return self._json(hw_presets.public_presets())
         if u.path == "/api/raw":
             r = self.hub.raw(parse_qs(u.query).get("id", [""])[0])
             return self._json(r) if r else self._json({"error": "not found"}, 404)
@@ -318,7 +330,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok():
             return self._json({"error": "host not allowed"}, 403)
-        if urlparse(self.path).path != "/api/config":
+        path = urlparse(self.path).path
+        if path not in ("/api/config", "/api/hw"):
             return self._json({"error": "not found"}, 404)
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             return self._json({"error": "send application/json"}, 415)
@@ -327,6 +340,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"error": "too large"}, 413)
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("send a JSON object")
+            if path == "/api/hw":
+                return self._json(self.hw.command(body))
             return self._json(self.hub.set_config(body))
         except (ValueError, TypeError) as e:
             return self._json({"error": str(e)}, 400)
@@ -338,6 +355,10 @@ def main():
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--no-wifi", action="store_true", help="start with Wi-Fi scanning off")
     ap.add_argument("--no-ble", action="store_true", help="start with Bluetooth scanning off")
+    ap.add_argument("--no-serial", action="store_true", help="do not look for USB serial devices")
+    ap.add_argument("--serial-skip", default="", help="comma-separated ports to leave alone, e.g. COM5,COM7")
+    ap.add_argument("--serial-only", default="", help="comma-separated ports to use, ignoring all others")
+    ap.add_argument("--demo-device", action="store_true", help="add a virtual board that shows every panel preset")
     args = ap.parse_args()
 
     hub = Hub()
@@ -350,10 +371,15 @@ def main():
     elif info["ble"]["error"]:
         hub.on_ble_state("error", info["ble"]["error"], None)
 
+    split = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
+    hw = HwManager(hub.log, enabled=not args.no_serial, skip=split(args.serial_skip), only=split(args.serial_only), demo=args.demo_device)
+    hw.start()
+
     threading.Thread(target=wifi_loop, args=(hub,), daemon=True, name="wifi-scan").start()
     threading.Thread(target=housekeeping, args=(hub,), daemon=True, name="housekeeping").start()
 
     Handler.hub = hub
+    Handler.hw = hw
     if args.host in ("127.0.0.1", "localhost", "::1"):
         Handler.allowed_hosts = {"127.0.0.1:%d" % args.port, "localhost:%d" % args.port, "[::1]:%d" % args.port}
     server = ThreadingHTTPServer((args.host, args.port), Handler)
@@ -362,6 +388,7 @@ def main():
     print("SPECTRA sensor running at http://%s:%d" % (shown, args.port))
     print("  Wi-Fi: %s" % (hub._iface_names.get(hub.config["wifi_iface"]) or info["wifi"]["error"] or "off"))
     print("  BLE:   %s" % (hub.config["ble_adapter"] or info["ble"]["error"] or "off"))
+    print("  USB:   %s" % ("off" if args.no_serial else "watching serial ports" if hw.enabled else "pyserial not installed"))
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("  Warning: listening on %s exposes nearby device data to your network." % args.host)
     print("Press Ctrl+C to stop.")

@@ -5,6 +5,7 @@ A browser dashboard for wireless awareness. It looks like an RF monitoring conso
 It has two data sources, switched from the **Source** control at the top:
 
 - **Live sensor:** real Wi-Fi and Bluetooth LE scans from this computer, through a small local Python server.
+- **External devices:** USB boards such as LoRa radios, GNSS receivers and IMUs, found automatically and shown in their own panels (see below).
 - **Simulated:** generated contacts and traffic, for demos and teaching without real equipment.
 
 ## Run it with live scanning
@@ -27,7 +28,16 @@ server/.venv/bin/python server/spectra_server.py
 
 Then open **http://127.0.0.1:8787**. The dashboard starts in live mode when it finds the sensor.
 
-Server options: `--port 8787`, `--host 127.0.0.1`, `--no-wifi`, `--no-ble`.
+Server options:
+
+| Option | Effect |
+| --- | --- |
+| `--port 8787`, `--host 127.0.0.1` | Where the dashboard is served |
+| `--no-wifi`, `--no-ble` | Start with that scanner off |
+| `--no-serial` | Don't look for USB devices |
+| `--serial-skip COM5,COM7` | Leave these ports alone |
+| `--serial-only COM12` | Use only these ports |
+| `--demo-device` | Add a virtual board that shows every device panel |
 
 ### Windows: turn on location access
 
@@ -46,6 +56,40 @@ Windows only returns Wi-Fi scan results to apps that have location access. If th
 | Clients, probe requests, deauth frames | **Not available.** Seeing these needs a Wi-Fi adapter in monitor mode, which Windows does not offer. |
 
 The sensor keeps devices in memory only. Nothing is written to disk.
+
+## External devices
+
+Plug in a USB board and a panel cluster for it appears under the radars. Unplug it and the cluster goes away.
+
+1. The sensor lists serial ports every 2 seconds and matches each USB ID against the board presets. There are 31 boards, among them:
+   - **Heltec:** V2, V3, V4, Wireless Tracker
+   - **LilyGO:** T-Beam, T-Beam Supreme, T3-S3, T-Deck, T-Echo
+   - **Others:** RAK4631, Seeed T1000-E, u-blox receivers, GPS pucks, M5Stack, Arduino, micro:bit
+
+   There are also 31 USB serial chip IDs.
+2. It listens without resetting the board, and works out the format of each line: NMEA GNSS, RSSI sweeps, LoRa packet logs, Meshtastic, JSON, key=value or plain numbers.
+3. Each thing it finds gets a panel preset:
+
+| Sensor | Panel |
+| --- | --- |
+| RF sweep | Stitched spectrum with max hold, waterfall, regional band plans, burst detection on quiet channels |
+| GNSS | Fix, position, sky plot by constellation, signal bars, track |
+| LoRa packets | Packet list, RSSI and SNR chart, packets per minute |
+| IMU | Attitude indicator, heading, accelerometer and gyro traces |
+| Environment | Temperature, humidity, pressure, dew point, light, gas |
+| Air quality | CO2, VOC and particulates, coloured by health bands |
+| Battery | Charge gauge (estimated from voltage when needed), voltage, current |
+| Meshtastic | Log activity, nodes heard, last RSSI and SNR |
+| Anything else | Generic chart and tiles |
+
+Every device also gets a **Serial console** showing each line and which parser took it. The device bar has:
+- a **Board** picker, for when one USB ID fits several boards; the choice is remembered
+- a **Baud** setting for USB-UART bridges
+- **Release port**, which frees the port for flashing or a serial monitor
+
+If the board preset lists hardware the firmware is not printing yet, such as the GNSS on a Heltec V4, a **Not reported yet** panel says what to print to make it appear.
+
+Your own firmware can use the open JSON-lines format. [docs/device-protocol.md](docs/device-protocol.md) covers the formats, Arduino examples, and how to add board presets, parsers and panels.
 
 ## Run it simulated only
 
@@ -92,12 +136,19 @@ spectra-rf-watch/
 ├── index.html               Page markup
 ├── assets/
 │   ├── css/styles.css       Layout, theme tokens and panel styles
-│   └── js/app.js            Live and simulated sources, analysis, canvas rendering
+│   ├── js/app.js            Live and simulated sources, analysis, canvas rendering
+│   └── js/hw.js             External device cluster and panel presets
 ├── server/
 │   ├── spectra_server.py    Local sensor: JSON API and static files
 │   ├── wifi_scan.py         Wi-Fi scanning (Windows WLAN API, Linux nmcli)
 │   ├── ble_scan.py          Bluetooth LE scanning and advert classification
+│   ├── hw/
+│   │   ├── manager.py       USB serial discovery and readers
+│   │   ├── protocols.py     Format parsers (NMEA, sweeps, LoRa logs, JSON...)
+│   │   └── presets.py       Board and USB chip presets
 │   └── requirements.txt
+├── docs/
+│   └── device-protocol.md   Formats and how to add your own hardware
 ├── dist/
 │   └── spectra-console.html Single-file, simulated-only snapshot
 └── README.md
@@ -108,7 +159,7 @@ spectra-rf-watch/
 ## Privacy and safety
 
 - The sensor listens on `127.0.0.1` only and checks the `Host` header, so other machines and web pages cannot read it.
-- It only listens. It does not connect to, probe or interfere with any device.
+- It only listens. It does not connect to, probe or interfere with any device, and never writes to serial ports.
 - Scanning nearby networks is passive and legal in most places, but the names and addresses you see belong to other people. Do not publish them.
 
 Fonts are IBM Plex Sans and IBM Plex Mono from Google Fonts. The page respects `prefers-reduced-motion`.

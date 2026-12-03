@@ -20,7 +20,7 @@
     <dl class="stats">
       <div><dt>UTC</dt><dd id="clk">--:--:--</dd></div>
       <div><dt>Session</dt><dd id="ses">00:00:00</dd></div>
-      <div><dt>Sensors</dt><dd><span class="led" id="ledW" title="Wi-Fi"></span>wifi <span class="led" id="ledB" title="Bluetooth LE"></span>ble <span class="led" id="ledS" title="SDR"></span>sdr</dd></div>
+      <div><dt>Sensors</dt><dd><span class="led" id="ledW" title="Wi-Fi"></span>wifi <span class="led" id="ledB" title="Bluetooth LE"></span>ble <span class="led" id="ledS" title="SDR"></span>sdr <span class="led off" id="ledU" title="USB devices"></span>usb</dd></div>
       <div><dt>In view</dt><dd id="hdrC">0</dd></div>
       <div><dt>Seen total</dt><dd id="hdrM">0</dd></div>
       <div><dt>Threat level</dt><dd><span class="sdot" id="lvlDot"></span><span id="lvl">—</span></dd></div>
@@ -87,6 +87,11 @@
         </div>
         <div class="legend"><span><i style="background:var(--ble)"></i>Device</span><span><i style="background:var(--warn)"></i>Suspicious</span><span><i style="background:var(--crit)"></i>Tracker following</span></div>
       </div>
+    </section>
+
+    <section class="p g-hw" id="hw" hidden aria-label="External devices">
+      <div class="ph"><h2>External devices</h2><span class="meta" id="hwMeta"></span></div>
+      <div id="hwDevs"></div>
     </section>
 
     <section class="p g-log">
@@ -164,5 +169,6 @@
 </div>
 
 <script src="assets/js/app.js"></script>
+<script src="assets/js/hw.js"></script>
 </body>
 </html>

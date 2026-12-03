@@ -201,6 +201,65 @@ tr.warn td:first-child{box-shadow:inset 2px 0 0 var(--warn)}
 .foot .tip::before{content:"Tip";font:500 10px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin-right:10px}
 .foot .r{font-family:var(--mono);font-size:10.5px}
 
+/* external devices */
+[hidden]{display:none!important}
+.grid>.p.g-hw{grid-column:1/-1}
+.g-hw>.ph h2::before{content:"";display:inline-block;width:6px;height:6px;background:var(--warn);margin-right:8px;vertical-align:1px}
+.hwdev+.hwdev{border-top:1px solid var(--line-2)}
+.hwbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.hwbar>.led{flex:none}
+.hwid{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 280px}
+.hwname{font:600 13px/1.2 var(--sans);color:var(--fg)}
+.hwsub{font:400 10.5px/1.3 var(--mono);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hwstats{display:flex;gap:18px;margin:0;flex-wrap:wrap}
+.hwstats dt{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.hwstats dd{margin:2px 0 0;font:400 11px var(--mono);color:var(--fg);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hwctl{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.hwctl label{display:flex;flex-direction:column;gap:4px}
+.hwctl select{min-width:0;max-width:260px}
+.hw-baud{width:96px}
+.hwmsg{padding:8px 14px;font:400 11px/1.5 var(--mono);color:var(--warn);border-bottom:1px solid var(--line)}
+.hwgrid{display:grid;gap:1px;background:var(--line);grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-flow:row dense}
+.hwdev.released .hwgrid{opacity:.45}
+.hwgrid>.hp{grid-column:span var(--span,3)}
+.t-grid>div:last-child:nth-child(odd){grid-column:span 2}
+.hp .ph{height:32px}
+.hw-term{height:340px}
+.hw-term .ln{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hw-p{margin:0;font-size:11.5px;line-height:1.5}
+/* rf sweep */
+.sw-top{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.sw-note{font-size:10.5px}
+.sw-spec{display:block;width:100%;height:170px;cursor:crosshair}
+.sw-wf{position:relative;height:180px}
+.sw-wf canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+.sw-act{font:400 10.5px/1.6 var(--mono);color:var(--mid);min-height:34px}
+.sw-act b{color:var(--fg);font-weight:500}
+/* gnss */
+.gps-sky{display:block;width:100%;aspect-ratio:1;max-height:220px}
+.gps-snr{display:block;width:100%;height:56px}
+.gps-trk{display:block;width:100%;height:90px}
+.kv.kv2{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px}
+/* imu */
+.imu-top{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px;align-items:center}
+.imu-att{display:block;width:120px;height:120px}
+.imu-kv{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+.imu-a,.imu-g,.lr-ch,.g-ch{display:block;width:100%;height:84px}
+/* tiles */
+.tiles{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);grid-template-columns:repeat(2,minmax(0,1fr))}
+.tiles.t4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.tiles>div{background:var(--bg);padding:7px 9px;min-width:0}
+.tiles b{display:block;font:500 15px/1.3 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tiles b small{font:400 10px var(--mono);color:var(--dim);margin-left:4px}
+.tiles canvas{display:block;width:100%;height:22px;margin-top:3px}
+.t-gauge{display:block;width:100%;height:46px}
+.pk{max-height:150px;overflow:auto;scrollbar-width:thin}
+.pk table{min-width:0}
+.miss{display:flex;flex-direction:column;gap:3px;padding:8px 0;border-top:1px solid var(--line);font-size:11px;line-height:1.5;color:var(--mid)}
+.miss b{color:var(--fg);font-weight:500}
+@media (max-width:1180px){.hwgrid>.hp.s3,.hwgrid>.hp.s4{grid-column:span 6}.hwgrid>.hp.s6{grid-column:1/-1}}
+@media (max-width:720px){.hwgrid .hp{grid-column:1/-1!important}.hwctl select{max-width:100%}}
+
 @media (max-width:1180px){
   .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .grid>.p{grid-column:span 1}
