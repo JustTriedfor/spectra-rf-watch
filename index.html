@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SPECTRA RF Watch</title>
-<meta name="description" content="Simulated RF awareness console: Wi-Fi and BLE radars, spectrum waterfall, event logs and threat readouts.">
+<meta name="description" content="RF awareness console: Wi-Fi and BLE radars, spectrum waterfall, event logs and threat readouts. Live scanning with the local sensor, or simulated data.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -15,22 +15,43 @@
   <header class="top">
     <div class="brand">
       <span class="mark" aria-hidden="true"></span>
-      <div><div class="name">Spectra</div><div class="sub">RF awareness console · Node K-7</div></div>
+      <div><div class="name">Spectra</div><div class="sub">RF awareness console</div></div>
     </div>
     <dl class="stats">
       <div><dt>UTC</dt><dd id="clk">--:--:--</dd></div>
       <div><dt>Session</dt><dd id="ses">00:00:00</dd></div>
-      <div><dt>Sensors</dt><dd><span class="led"></span>wlan0 <span class="led"></span>ble0 <span class="led"></span>sdr0</dd></div>
-      <div><dt>Contacts</dt><dd id="hdrC">0</dd></div>
-      <div><dt>Unique MACs</dt><dd id="hdrM">0</dd></div>
+      <div><dt>Sensors</dt><dd><span class="led" id="ledW" title="Wi-Fi"></span>wifi <span class="led" id="ledB" title="Bluetooth LE"></span>ble <span class="led" id="ledS" title="SDR"></span>sdr</dd></div>
+      <div><dt>In view</dt><dd id="hdrC">0</dd></div>
+      <div><dt>Seen total</dt><dd id="hdrM">0</dd></div>
       <div><dt>Threat level</dt><dd><span class="sdot" id="lvlDot"></span><span id="lvl">—</span></dd></div>
     </dl>
-    <div class="ctl"><span class="tag">Simulated feed</span><button class="btn" id="pause" type="button" aria-pressed="false">Pause</button></div>
+    <div class="ctl"><span class="tag" id="srcTag">Simulated feed</span><button class="btn" id="pause" type="button" aria-pressed="false">Pause</button></div>
   </header>
+
+  <section class="controls" aria-label="Sensor source and interfaces">
+    <div class="cgroup">
+      <span class="lbl">Source</span>
+      <div class="seg" role="group" aria-label="Data source">
+        <button class="btn" type="button" id="mSim" aria-pressed="true">Simulated</button><button class="btn" type="button" id="mLive" aria-pressed="false">Live sensor</button>
+      </div>
+    </div>
+    <div class="cgroup">
+      <label class="lbl" for="selW">Wi-Fi interface</label>
+      <select id="selW"></select>
+    </div>
+    <div class="cgroup">
+      <label class="lbl" for="selB">Bluetooth adapter</label>
+      <select id="selB"></select>
+    </div>
+    <button class="btn" type="button" id="refreshIf" title="Look for adapters again">Refresh</button>
+    <div class="status" id="srcStatus" aria-live="polite"></div>
+  </section>
+
+  <section class="sliders" id="sliders" aria-label="Sensitivity"></section>
 
   <main class="grid">
     <section class="p g-wifi">
-      <div class="ph"><h2>Wi-Fi radar</h2><span class="meta">2.4 + 5 GHz</span></div>
+      <div class="ph"><h2>Wi-Fi radar</h2><span class="meta" id="wMeta">2.4 + 5 GHz</span></div>
       <div class="pb">
         <canvas id="rw" class="radar" role="img" aria-label="Wi-Fi radar. Click a contact to inspect it."></canvas>
         <div class="rstats">
@@ -39,7 +60,7 @@
           <div><span class="lbl">Flagged</span><b id="w-fl" class="c-warn">0</b></div>
           <div><span class="lbl">Peak</span><b id="w-st">—</b></div>
         </div>
-        <div class="legend"><span><i style="background:var(--fg)"></i>Secured</span><span><i style="background:var(--warn)"></i>Weak or open</span><span><i style="background:var(--crit)"></i>Hostile</span><span><i style="background:var(--dim);width:4px;height:4px"></i>Client</span></div>
+        <div class="legend"><span><i style="background:var(--fg)"></i>Secured</span><span><i style="background:var(--warn)"></i>Weak or open</span><span><i style="background:var(--crit)"></i>Hostile</span><span><i style="background:var(--dim);width:4px;height:4px"></i>Client</span><span class="c-dim" id="wNote"></span></div>
       </div>
     </section>
 
@@ -48,9 +69,9 @@
         <span class="meta seg" role="group" aria-label="Band"><button class="btn" type="button" id="b2" aria-pressed="true">2.4 GHz</button><button class="btn" type="button" id="b5" aria-pressed="false">5 GHz</button></span>
       </div>
       <div class="pb">
-        <canvas id="spec" aria-label="Live spectrum"></canvas>
+        <canvas id="spec" aria-label="Spectrum"></canvas>
         <div class="wfbox"><canvas id="wf" aria-label="Spectrum waterfall, newest at top"></canvas></div>
-        <div class="readout"><span>RBW <b>176 kHz</b></span><span>Floor <b id="nf">-96 dBm</b></span><span>Peak <b id="pk">—</b></span><span>Cursor <b id="cur">—</b></span></div>
+        <div class="readout"><span id="specNote">RBW <b>176 kHz</b></span><span>Floor <b id="nf">-96 dBm</b></span><span>Peak <b id="pk">—</b></span><span>Cursor <b id="cur">—</b></span></div>
       </div>
     </section>
 
@@ -61,7 +82,7 @@
         <div class="rstats">
           <div><span class="lbl">Devices</span><b id="b-n">0</b></div>
           <div><span class="lbl">Trackers</span><b id="b-tr" class="c-crit">0</b></div>
-          <div><span class="lbl">Random addr</span><b id="b-rnd">0%</b></div>
+          <div><span class="lbl">Random addr</span><b id="b-rnd">—</b></div>
           <div><span class="lbl">Adverts/s</span><b id="b-adv">0</b></div>
         </div>
         <div class="legend"><span><i style="background:var(--ble)"></i>Device</span><span><i style="background:var(--warn)"></i>Suspicious</span><span><i style="background:var(--crit)"></i>Tracker following</span></div>
@@ -82,7 +103,7 @@
       <div class="pb">
         <div class="tabwrap">
           <table>
-            <thead><tr><th>Type</th><th>Name / SSID</th><th>MAC / BSSID</th><th>Ch</th><th>Security</th><th>RSSI</th><th>Range</th><th>Flag</th></tr></thead>
+            <thead><tr><th>Type</th><th>Name / SSID</th><th>MAC / BSSID</th><th>Ch</th><th>Security</th><th>RSSI</th><th>Est. range</th><th>Flag</th></tr></thead>
             <tbody id="tb"></tbody>
           </table>
         </div>
@@ -95,12 +116,12 @@
     </section>
 
     <section class="p g-chan">
-      <div class="ph"><h2>Channel load</h2><span class="meta">airtime %</span></div>
-      <div class="pb"><canvas id="chan" aria-label="Channel utilization by channel"></canvas></div>
+      <div class="ph"><h2>Channel load</h2><span class="meta" id="chanMeta">airtime %</span></div>
+      <div class="pb"><canvas id="chan" aria-label="Channel load by channel"></canvas></div>
     </section>
 
     <section class="p g-tel">
-      <div class="ph"><h2>Telemetry</h2><span class="meta">60 s</span></div>
+      <div class="ph"><h2>Telemetry</h2><span class="meta">60 samples</span></div>
       <div class="pb"><div class="tel" id="tel"></div></div>
     </section>
 
@@ -125,7 +146,7 @@
     </section>
 
     <section class="p g-mix">
-      <div class="ph"><h2>Traffic mix</h2><span class="meta">last 60 s</span></div>
+      <div class="ph"><h2>Composition</h2><span class="meta">contacts in view</span></div>
       <div class="pb"><div class="mix" id="mix"></div></div>
     </section>
 
@@ -136,7 +157,7 @@
   </main>
 
   <footer class="foot">
-    <span>Simulated data · training mode</span>
+    <span id="footSrc">Simulated data</span>
     <span class="tip" id="tip"></span>
     <span class="r" id="fps">—</span>
   </footer>

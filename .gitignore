@@ -16,3 +16,14 @@ node_modules/
 # Secrets
 .env
 .env.*
+
+# Python sensor
+server/.venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Captures (never commit scan data from real places)
+captures/
+*.pcap
+*.pcapng

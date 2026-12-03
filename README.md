@@ -1,70 +1,114 @@
 # SPECTRA RF Watch
 
-A browser dashboard for cyber-awareness training. It looks like a live RF monitoring console, with Wi-Fi and Bluetooth LE radars, a spectrum waterfall, event logs, a packet inspector and threat readouts. Each finding comes with plain-language advice on what to do about it.
+A browser dashboard for wireless awareness. It looks like an RF monitoring console, with Wi-Fi and Bluetooth LE radars, a spectrum waterfall, event logs, a packet inspector and threat readouts. Each finding comes with plain-language advice on what to do about it.
 
-**All data is simulated.** The page does not scan anything. It generates realistic-looking contacts and traffic in the browser so you can demo or teach common wireless risks without real equipment.
+It has two data sources, switched from the **Source** control at the top:
 
-## What it shows
+- **Live sensor:** real Wi-Fi and Bluetooth LE scans from this computer, through a small local Python server.
+- **Simulated:** generated contacts and traffic, for demos and teaching without real equipment.
 
-| Panel | What it does |
-| --- | --- |
-| Wi-Fi radar | Sweeping radar of access points and clients. Click a dot to inspect it. |
-| Spectrum | Live trace and waterfall for 2.4 GHz or 5 GHz, with a hover cursor showing frequency, level and channel. |
-| Bluetooth LE radar | Wearables, beacons, phones, smart-home devices and trackers. |
-| Event stream | Beacons, probe requests, BLE adverts and IDS hits as they happen. |
-| Contacts | Filterable table of every device, sorted by risk. |
-| Threats | Evil twin, deauth bursts, trackers, open networks, BLE spam and more. |
-| Channel load | Airtime per channel across both bands. |
-| Telemetry | Frames/s, adverts/s, deauths/min, noise floor and more, with sparklines. |
-| Frame inspector | Hex dump of 802.11 frames with header, SSID and RSN bytes highlighted. |
-| Analyst shell | A terminal that types out commands and their results. |
-| Exposure index | Overall risk score with recommended actions. |
-| Traffic mix | Frame types, access-point security and MAC randomisation. |
-| Contact detail | Address, vendor, security, bearing, signal history and why the device matters. |
+## Run it with live scanning
 
-## Scenarios included
+You need Python 3.10 or newer. On Windows:
 
-- **Evil twin:** an open copy of `Office_Corp` with a cloned BSSID, louder than the real one
-- **Tracker following:** an unknown tag that stays in range while other devices come and go
-- **Deauth bursts:** forced disconnects aimed at the real access point's clients
-- **BLE advert flood:** rotating fake devices that trigger pairing pop-ups
-- **Weak security:** open networks, a WEP camera, a smart lock without pairing authentication
-- **Probe leaks:** phones calling out the names of networks they have saved
-
-## Run it
-
-There is no build step and nothing to install. Open `index.html` in a browser, or serve the folder:
-
-```sh
-npx http-server .
+```powershell
+py -3.11 -m venv server/.venv
+server\.venv\Scripts\python -m pip install -r server/requirements.txt
+server\.venv\Scripts\python server/spectra_server.py
 ```
 
-or
+On Linux:
+
+```sh
+python3 -m venv server/.venv
+server/.venv/bin/pip install -r server/requirements.txt
+server/.venv/bin/python server/spectra_server.py
+```
+
+Then open **http://127.0.0.1:8787**. The dashboard starts in live mode when it finds the sensor.
+
+Server options: `--port 8787`, `--host 127.0.0.1`, `--no-wifi`, `--no-ble`.
+
+### Windows: turn on location access
+
+Windows only returns Wi-Fi scan results to apps that have location access. If the dashboard shows a Wi-Fi permission error, open **Settings > Privacy & security > Location** and turn on **Location services** and **Let desktop apps access your location**.
+
+### What is real and what is estimated
+
+| Panel | Live mode |
+| --- | --- |
+| Wi-Fi radar, contacts, security | Real. Read from the Windows WLAN API (or `nmcli` on Linux): BSSID, SSID, signal, channel, security from the RSN information element, and 802.11 standard. |
+| Bluetooth LE radar | Real adverts via [bleak](https://github.com/hbldh/bleak). Device type, vendor and trackers (Find My, Tile, SmartTag, Chipolo, Google Find My Device) come from the advert contents. |
+| Radar position | Distance comes from signal strength. **Bearing is not measured**: one antenna cannot tell direction, so each device gets a fixed angle from its address. |
+| Spectrum and waterfall | **Estimated** from scan results. There is no SDR, so this is not a real power measurement. |
+| Channel load | **Estimated** from how many access points sit on each channel and how loud they are. |
+| Frame inspector | Real bytes: Wi-Fi beacon information elements, or the BLE advert rebuilt from its parsed fields. |
+| Clients, probe requests, deauth frames | **Not available.** Seeing these needs a Wi-Fi adapter in monitor mode, which Windows does not offer. |
+
+The sensor keeps devices in memory only. Nothing is written to disk.
+
+## Run it simulated only
+
+No install needed. Open `index.html` in a browser, or serve the folder:
 
 ```sh
 python -m http.server
 ```
 
-## Project structure
-
-```
-spectra-rf-watch/
-├── index.html            Page markup
-├── assets/
-│   ├── css/styles.css    Layout, theme tokens and panel styles
-│   └── js/app.js         Simulation and canvas rendering
-├── dist/
-│   └── spectra-console.html   Single-file version with CSS and JS inlined
-└── README.md
-```
-
-`dist/spectra-console.html` is a self-contained copy for hosts that take one file. It has no `<html>`/`<head>` wrapper because the host adds one. Edit the files under `assets/` and `index.html`; the single file is a snapshot.
-
 ## Controls
 
-- **Pause / Resume** freezes the whole feed.
+- **Source:** Simulated or Live sensor. Live is greyed out until the sensor is running.
+- **Wi-Fi interface / Bluetooth adapter:** choose which adapter scans, or turn either off. **Refresh** looks for adapters again.
+- **Sensitivity sliders:**
+  - **Wi-Fi min signal / BLE min signal:** hide contacts weaker than this.
+  - **Radar edge:** the signal level at the outer ring of both radars.
+  - **Tracker alert after:** how long a tracker must stay in range before it is flagged as following you.
+  - **Forget after** (live): how long a device stays in view after it was last heard.
+  - **Wi-Fi scan every** (live): time between Wi-Fi scans.
+- **Pause / Resume** freezes the dashboard.
 - **2.4 GHz / 5 GHz** switches the spectrum band.
 - **All / Wi-Fi / BLE / Flagged** filters the contacts table.
 - Click any radar dot or table row to open its detail panel.
 
-Fonts are IBM Plex Sans and IBM Plex Mono from Google Fonts. Nothing else is loaded from outside the folder. The page respects `prefers-reduced-motion`.
+Slider positions and the chosen source are remembered in the browser.
+
+## What gets flagged
+
+| Flag | Meaning |
+| --- | --- |
+| Evil twin | The same network name is broadcast both open and secured. |
+| Following | A tracker separated from its owner has stayed in range past your threshold. |
+| Open / WEP / Legacy WPA | No encryption, or encryption with known weaknesses. |
+| Hidden | The network hides its name, which does not make it private. |
+| Tracker | A tracker passed by briefly. |
+| BLE flood (live) | A burst of new random Bluetooth addresses, the pattern of pairing pop-up spam tools. |
+
+The simulated feed also shows deauth bursts, probe leaks, an insecure smart lock and an advert flood.
+
+## Project structure
+
+```
+spectra-rf-watch/
+├── index.html               Page markup
+├── assets/
+│   ├── css/styles.css       Layout, theme tokens and panel styles
+│   └── js/app.js            Live and simulated sources, analysis, canvas rendering
+├── server/
+│   ├── spectra_server.py    Local sensor: JSON API and static files
+│   ├── wifi_scan.py         Wi-Fi scanning (Windows WLAN API, Linux nmcli)
+│   ├── ble_scan.py          Bluetooth LE scanning and advert classification
+│   └── requirements.txt
+├── dist/
+│   └── spectra-console.html Single-file, simulated-only snapshot
+└── README.md
+```
+
+`dist/spectra-console.html` is an older self-contained copy for hosts that take one file. It only has the simulated feed.
+
+## Privacy and safety
+
+- The sensor listens on `127.0.0.1` only and checks the `Host` header, so other machines and web pages cannot read it.
+- It only listens. It does not connect to, probe or interfere with any device.
+- Scanning nearby networks is passive and legal in most places, but the names and addresses you see belong to other people. Do not publish them.
+
+Fonts are IBM Plex Sans and IBM Plex Mono from Google Fonts. The page respects `prefers-reduced-motion`.
