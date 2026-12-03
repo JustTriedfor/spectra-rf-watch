@@ -27,3 +27,8 @@ __pycache__/
 captures/
 *.pcap
 *.pcapng
+
+# Firmware build output (holds local paths)
+firmware/**/build/
+*.bin
+*.elf
