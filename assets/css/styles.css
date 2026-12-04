@@ -253,6 +253,12 @@ tr.warn td:first-child{box-shadow:inset 2px 0 0 var(--warn)}
 .tiles b small{font:400 10px var(--mono);color:var(--dim);margin-left:4px}
 .tiles canvas{display:block;width:100%;height:22px;margin-top:3px}
 .t-gauge{display:block;width:100%;height:46px}
+.swr-g{display:block;width:100%;height:130px}
+.nav-c{display:block;width:100%;height:150px}
+.acc-c{display:block;width:100%;height:170px}
+.trip-top{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+.trip-spd{font:500 34px/1 var(--mono);color:var(--fg)}
+.hwtx{align-self:flex-start;font:500 9.5px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ok);border:1px solid var(--ok);padding:3px 6px}
 .pk{max-height:150px;overflow:auto;scrollbar-width:thin}
 .pk table{min-width:0}
 .miss{display:flex;flex-direction:column;gap:3px;padding:8px 0;border-top:1px solid var(--line);font-size:11px;line-height:1.5;color:var(--mid)}

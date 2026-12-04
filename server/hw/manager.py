@@ -236,8 +236,9 @@ class Device:
 
 
 class HwManager:
-    def __init__(self, log, enabled=True, skip=(), only=(), demo=False):
+    def __init__(self, log, enabled=True, skip=(), only=(), demo=False, demo_gps=False):
         self.demo = demo
+        self.demo_gps = demo_gps
         self.lock = threading.RLock()
         self._log = log
         self.enabled = enabled and HAVE_SERIAL
@@ -263,6 +264,11 @@ class HwManager:
             d = DemoDevice(self)
             self.devices[d.id] = d
             self.log("hw", "DEMO  virtual device started (--demo-device)")
+            d.start()
+        if self.demo_gps:
+            d = DemoGpsLab(self)
+            self.devices[d.id] = d
+            self.log("hw", "DEMO  virtual gps-lab board started (--demo-gps)")
             d.start()
         if not self.enabled:
             return
@@ -302,7 +308,7 @@ class HwManager:
                     d = Device(self, p)
                     self.devices[p.device] = d
                     new.append(d)
-            gone = [d for k, d in self.devices.items() if k not in present and not isinstance(d, DemoDevice)]
+            gone = [d for k, d in self.devices.items() if k not in present and not isinstance(d, (DemoDevice, DemoGpsLab))]
             for d in gone:
                 del self.devices[d.id]
         for d in gone:
@@ -459,3 +465,135 @@ class DemoDevice(Device):
         if self.thread and self.thread is not threading.current_thread():
             self.thread.join(timeout=2)
         self.thread = None
+
+
+class DemoGpsLab(Device):
+    """A virtual Heltec V4 running gps-lab: someone walking a loop, with the trip, home
+    and accuracy lines the real firmware prints. Only created with --demo-gps."""
+
+    def __init__(self, mgr):
+        import types
+        p = types.SimpleNamespace(device="DEMO-GPS", vid=None, pid=None, serial_number="demo-gps",
+                                  description="Demo gps-lab board (--demo-gps)", manufacturer=None, product=None)
+        super().__init__(mgr, p)
+        self.native = True
+        self.candidates = ["heltec_v4", "serial_generic"]
+
+    def run(self):
+        import math
+        import random
+
+        def nmea(body):
+            c = 0
+            for ch in body:
+                c ^= ord(ch)
+            return "$%s*%02X" % (body, c)
+
+        def dm(v, deg_digits):
+            a = abs(v)
+            d = int(a)
+            return "%0*d%07.4f" % (deg_digits, d, (a - d) * 60)
+
+        def dist(a, b):
+            k = math.cos(math.radians(a[0])) * 111320
+            return math.hypot((b[1] - a[1]) * k, (b[0] - a[0]) * 110540)
+
+        hello = json.dumps({"spectra": 1, "name": "Heltec V4 gps-lab (demo)", "board": "heltec_v4", "fw": "gps-lab 1.0",
+                            "tx": False, "lora": "asleep", "off": ["rf_sweep", "lora_rx"], "page": "GPS"})
+        sats = [("GP", random.randint(1, 32), random.randint(5, 85), random.randint(0, 359)) for _ in range(8)]
+        sats += [("BD", random.randint(1, 60), random.randint(5, 85), random.randint(0, 359)) for _ in range(6)]
+        home = (-6.17540, 106.82720)
+        t0 = time.time()
+        last_hello = last_json = 0
+        prev = home
+        trip = {"dist": 0.0, "max": 0.0, "moving": 0.0, "gain": 0.0, "loss": 0.0}
+        alt_anchor = 8.0
+        still = []
+        with self.mgr.lock:
+            self.state = "live"
+        while not self.stop_evt.wait(1.0):
+            now = time.time()
+            t = now - t0
+            out = []
+            if now - last_hello > 30:
+                last_hello = now
+                out.append(hello)
+            # stand still at home for 1.5 minutes, then walk a ~350 m loop at walking pace (4.5 minutes)
+            phase = (t + 270) % 360
+            walking = phase < 270
+            a = (phase / 270) * 2 * math.pi if walking else 0
+            k = math.cos(math.radians(home[0]))
+            lat = home[0] + 0.0004 * (1 - math.cos(a)) + random.gauss(0, 0.000012)
+            lon = home[1] + 0.0006 * math.sin(a) + random.gauss(0, 0.000012)
+            alt = 8 + 14 * (1 - math.cos(a)) / 2 + random.gauss(0, 0.8)
+            vn = 0.0004 * 110540 * math.sin(a) * 2 * math.pi / 270     # m/s north
+            ve = 0.0006 * 111320 * k * math.cos(a) * 2 * math.pi / 270  # m/s east
+            kmh = math.hypot(vn, ve) * 3.6 + random.gauss(0, 0.2) if walking else random.uniform(0, 0.4)
+            course = (math.degrees(math.atan2(ve, vn)) + 360) % 360
+            hh = time.strftime("%H%M%S", time.gmtime(now))
+            ns, ew = "S" if lat < 0 else "N", "W" if lon < 0 else "E"
+            out.append(nmea("GNGGA,%s.000,%s,%s,%s,%s,1,%02d,%.1f,%.1f,M,0.0,M,," % (hh, dm(lat, 2), ns, dm(lon, 3), ew, 11, 1.1, alt)))
+            out.append(nmea("GNRMC,%s.000,A,%s,%s,%s,%s,%.2f,%.1f,%s,,,A,V" % (
+                hh, dm(lat, 2), ns, dm(lon, 3), ew, kmh / 1.852, course, time.strftime("%d%m%y", time.gmtime(now)))))
+            for talker, sid in (("GP", 1), ("BD", 4)):
+                lst = [x for x in sats if x[0] == talker]
+                used = ["%02d" % x[1] for x in lst if x[2] > 15][:12]
+                out.append(nmea("GNGSA,A,3,%s,1.9,1.1,1.6,%d" % (",".join((used + [""] * 12)[:12]), sid)))
+                n = (len(lst) + 3) // 4
+                for i in range(n):
+                    grp = lst[i * 4:i * 4 + 4]
+                    body = ",".join("%02d,%02d,%03d,%02d" % (x[1], x[2], x[3], max(0, int(x[2] / 2 + 12 + random.gauss(0, 2)))) for x in grp)
+                    out.append(nmea("%sGSV,%d,%d,%02d,%s,0" % (talker, n, i + 1, len(lst), body)))
+            out.append(nmea("GPTXT,01,01,01,ANTENNA OK"))
+            # trip, home and accuracy, as gps-lab computes them
+            d = dist(prev, (lat, lon))
+            if kmh >= 1.5 and d >= 5:
+                trip["dist"] += d
+                prev = (lat, lon)
+            if kmh >= 1.5:
+                trip["moving"] += 1
+            trip["max"] = max(trip["max"], kmh)
+            if alt - alt_anchor >= 3:
+                trip["gain"] += alt - alt_anchor
+                alt_anchor = alt
+            elif alt - alt_anchor <= -3:
+                trip["loss"] += alt_anchor - alt
+                alt_anchor = alt
+            if walking:
+                still = []
+            else:
+                still = (still + [(lat, lon, alt)])[-120:]
+            if now - last_json >= 5:
+                last_json = now
+                avg = trip["dist"] / 1000 / (trip["moving"] / 3600) if trip["moving"] > 10 else 0
+                out.append(json.dumps({"type": "trip", "dist_km": round(trip["dist"] / 1000, 3), "speed_kmh": round(kmh, 1),
+                                       "max_kmh": round(trip["max"], 1), "avg_kmh": round(avg, 1),
+                                       "moving_min": round(trip["moving"] / 60, 1), "gain_m": round(trip["gain"]),
+                                       "loss_m": round(trip["loss"])}))
+                dh = dist((lat, lon), home)
+                k = math.cos(math.radians(lat))
+                brg = (math.degrees(math.atan2((home[1] - lon) * k, home[0] - lat)) + 360) % 360
+                nav = {"type": "nav", "dist_m": round(dh, 1), "bearing": round(brg), "dalt_m": round(8 - alt)}
+                if walking:
+                    nav["eta_min"] = round(dh / 1000 / kmh * 60, 1)
+                out.append(json.dumps(nav))
+                if len(still) >= 5:
+                    mla = sum(p[0] for p in still) / len(still)
+                    mlo = sum(p[1] for p in still) / len(still)
+                    mal = sum(p[2] for p in still) / len(still)
+                    r = sorted(dist((mla, mlo), (p[0], p[1])) for p in still)
+                    out.append(json.dumps({"type": "fix_quality", "cep50_m": round(r[len(r) // 2], 2),
+                                           "cep95_m": round(r[min(len(r) - 1, math.ceil(len(r) * .95) - 1)], 2),
+                                           "drms2_m": round(2 * math.sqrt(sum(x * x for x in r) / len(r)), 2),
+                                           "vsd_m": round(math.sqrt(sum((p[2] - mal) ** 2 for p in still) / max(1, len(still) - 1)), 2),
+                                           "n": len(still), "hdop": 1.1, "ttff_s": 31}))
+                out.append(json.dumps({"type": "power", "v": round(4.05 - t / 40000, 3), "pct": 86, "trend_mv_min": -1.4, "state": "ON BATT"}))
+            self.bytes += sum(len(x) + 2 for x in out)
+            with self.mgr.lock:
+                for line in out:
+                    self._line(line.encode(), now)
+
+    def stop(self):
+        self.stop_evt.set()
+        if self.thread and self.thread is not threading.current_thread():
+            self.thread.join(timeout=2)

@@ -12,6 +12,7 @@ Sensor types (each has a panel preset in assets/js/hw.js):
   env       temperature, humidity, pressure, light, gas
   air       CO2, VOC, particulates
   power     battery voltage, charge, current
+  swr       antenna SWR estimate (swr, loss_db, rl_db, ref_dbm, base_dbm)
   mesh      Meshtastic node
   generic   any other numbers
 
@@ -256,7 +257,8 @@ TYPED_ALIASES = {
 }
 
 TYPE_LABELS = {"imu": "IMU", "env": "Environment", "air": "Air quality", "power": "Power", "gps": "GNSS",
-               "lora_rx": "LoRa receiver", "generic": "Data", "rf_sweep": "RF sweep", "mesh": "Meshtastic"}
+               "lora_rx": "LoRa receiver", "generic": "Data", "rf_sweep": "RF sweep", "mesh": "Meshtastic",
+               "swr": "Antenna SWR", "trip": "GPS trip", "nav": "Home waypoint", "fix_quality": "GPS accuracy"}
 KNOWN_TYPES = set(TYPE_LABELS)
 
 

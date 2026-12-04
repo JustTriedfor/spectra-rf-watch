@@ -359,6 +359,7 @@ def main():
     ap.add_argument("--serial-skip", default="", help="comma-separated ports to leave alone, e.g. COM5,COM7")
     ap.add_argument("--serial-only", default="", help="comma-separated ports to use, ignoring all others")
     ap.add_argument("--demo-device", action="store_true", help="add a virtual board that shows every panel preset")
+    ap.add_argument("--demo-gps", action="store_true", help="add a virtual Heltec V4 running gps-lab")
     args = ap.parse_args()
 
     hub = Hub()
@@ -372,7 +373,8 @@ def main():
         hub.on_ble_state("error", info["ble"]["error"], None)
 
     split = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
-    hw = HwManager(hub.log, enabled=not args.no_serial, skip=split(args.serial_skip), only=split(args.serial_only), demo=args.demo_device)
+    hw = HwManager(hub.log, enabled=not args.no_serial, skip=split(args.serial_skip), only=split(args.serial_only), demo=args.demo_device,
+                   demo_gps=args.demo_gps)
     hw.start()
 
     threading.Thread(target=wifi_loop, args=(hub,), daemon=True, name="wifi-scan").start()

@@ -189,7 +189,7 @@ PANELS.imu={span:4,title:s=>s.label||'IMU',
 
 /* Tile presets: environment, air quality, power, generic */
 const UNITS={temp:['Temperature','°C'],hum:['Humidity','%'],pres:['Pressure','hPa'],lux:['Light','lx'],gas:['Gas resistance','Ω'],iaq:['IAQ',''],uv:['UV index',''],alt:['Altitude','m'],dew:['Dew point','°C'],
- co2:['CO₂','ppm'],voc:['VOC','ppb'],pm1:['PM1','µg/m³'],pm25:['PM2.5','µg/m³'],pm10:['PM10','µg/m³'],vbat:['Battery','V'],soc:['Charge','%'],ma:['Current','mA'],charging:['Charging','']};
+ co2:['CO₂','ppm'],voc:['VOC','ppb'],pm1:['PM1','µg/m³'],pm25:['PM2.5','µg/m³'],pm10:['PM10','µg/m³'],vbat:['Battery','V'],soc:['Charge','%'],ma:['Current','mA'],charging:['Charging',''],trend_mv_min:['Trend','mV/min']};
 const BANDS={co2:[800,1200],pm25:[15,35],pm10:[45,100],voc:[220,660],iaq:[100,200],temp:[35,45]};
 function tilePanel(span,extra){return {span,title:s=>s.label,
  build(p){p.body.innerHTML=`${extra?'<canvas class="t-gauge"></canvas>':''}<div class="tiles t-grid"></div>`;p.hist={}},
@@ -203,9 +203,80 @@ function tilePanel(span,extra){return {span,title:s=>s.label,
  draw(p){const g=p.body.querySelector('.t-grid');for(const el of g.children){const k=el.dataset.k,h=p.hist[k];if(h&&h.length>1)chart(el.querySelector('canvas'),[{data:h,color:COL.mid}],{bare:true})}
   if(extra&&p.v){const {ctx,w,h}=fit(p.body.querySelector('.t-gauge'));ctx.clearRect(0,0,w,h);const pct=p.v.soc??p.v.soc_est;const bw=Math.min(w-20,180),bh=26,x=(w-bw)/2,y=(h-bh)/2;
    ctx.strokeStyle=COL.mid;ctx.strokeRect(x+.5,y+.5,bw,bh);ctx.fillStyle=COL.mid;ctx.fillRect(x+bw+1,y+bh*.3,4,bh*.4);
-   if(pct!=null){ctx.fillStyle=pct<20?COL.crit:pct<40?COL.warn:COL.ok;ctx.fillRect(x+3,y+3,(bw-5)*pct/100,bh-5);ctx.fillStyle=COL.fg;ctx.font=`500 12px ${MONO}`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(`${Math.round(pct)}%${p.v.soc==null?' est.':''}${p.v.charging?' ⚡':''}`,w/2,y+bh/2)}}}
+   if(pct!=null){ctx.fillStyle=pct<20?COL.crit:pct<40?COL.warn:COL.ok;ctx.fillRect(x+3,y+3,(bw-5)*pct/100,bh-5);ctx.fillStyle=COL.fg;ctx.font=`500 12px ${MONO}`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(`${Math.round(pct)}%${p.v.soc==null?' est.':''}${p.v.charging?' ⚡':''}${typeof p.v.state==='string'?' · '+p.v.state.toLowerCase():''}`,w/2,y+bh/2)}}}
 }}
 PANELS.env=tilePanel(3);PANELS.air=tilePanel(3);PANELS.power=tilePanel(3,true);
+/* gps-lab trip: big speed, the numbers, and speed and distance over time */
+PANELS.trip={span:3,title:()=>'Trip',
+ build(p){p.body.innerHTML=`<div class="trip-top"><b class="trip-spd">—</b><span class="lbl">km/h</span></div><div class="kv kv2 trip-kv"></div><span class="lbl">Speed, km/h</span><canvas class="g-ch trip-ch"></canvas>${legend([[COL.ok,'speed'],[COL.dim,'moving average']])}`;p.spd=[];p.avg=[]},
+ event(p,ev){if(ev.kind!=='sample')return;const d=ev.data;if(typeof d.speed_kmh==='number')ring(p.spd,d.speed_kmh,180);if(typeof d.avg_kmh==='number')ring(p.avg,d.avg_kmh,180)},
+ update(p,s){const v=s.values,q=x=>p.body.querySelector(x);q('.trip-spd').textContent=v.speed_kmh!=null?fmt(v.speed_kmh):'—';
+  const mm=v.moving_min,tm=mm==null?'—':mm<60?`${Math.floor(mm)}:${String(Math.round(mm%1*60)).padStart(2,'0')}`:`${Math.floor(mm/60)}h ${String(Math.round(mm%60)).padStart(2,'0')}m`;
+  const rows=[['Distance',v.dist_km!=null?(v.dist_km<1?fmt(v.dist_km*1000,0)+' m':fmt(v.dist_km,2)+' km'):'—'],['Moving time',tm],['Max speed',v.max_kmh!=null?fmt(v.max_kmh)+' km/h':'—'],
+   ['Moving average',v.avg_kmh!=null?fmt(v.avg_kmh)+' km/h':'—'],['Climb',v.gain_m!=null?'+'+fmt(v.gain_m,0)+' m':'—'],['Descent',v.loss_m!=null?'−'+fmt(v.loss_m,0)+' m':'—']];
+  const html=rows.map(([k,x])=>`<div><span class="lbl">${k}</span><b>${x}</b></div>`).join('');const kv=q('.trip-kv');if(kv.dataset.h!==html){kv.innerHTML=html;kv.dataset.h=html}},
+ draw(p){if(p.spd.length>1)chart(p.body.querySelector('.trip-ch'),[{data:p.avg,color:COL.dim},{data:p.spd,color:COL.ok}],{min:0})}};
+
+/* gps-lab accuracy: the CEP circles drawn to scale, and how they settle over time */
+PANELS.fix_quality={span:3,title:()=>'GPS accuracy',
+ build(p){p.body.innerHTML=`<canvas class="acc-c"></canvas><div class="kv kv2 acc-kv"></div><span class="lbl">CEP over time, m</span><canvas class="g-ch acc-ch"></canvas>${legend([[COL.ok,'50 %'],[COL.warn,'95 %']])}
+  <div class="note">Measured while the board stands still. Half of all fixes land inside the 50 % circle, 95 % inside the outer one. Leave the board in one place for a couple of minutes for a fair number.</div>`;p.c50=[];p.c95=[]},
+ event(p,ev){if(ev.kind!=='sample')return;const d=ev.data;if(typeof d.cep50_m==='number')ring(p.c50,d.cep50_m,180);if(typeof d.cep95_m==='number')ring(p.c95,d.cep95_m,180)},
+ update(p,s){const v=s.values;p.v=v;
+  const rows=[['CEP 50 %',v.cep50_m!=null?fmt(v.cep50_m,1)+' m':'—'],['CEP 95 %',v.cep95_m!=null?fmt(v.cep95_m,1)+' m':'—'],['2DRMS',v.drms2_m!=null?fmt(v.drms2_m,1)+' m':'—'],
+   ['Vertical spread',v.vsd_m!=null?'±'+fmt(v.vsd_m,1)+' m':'—'],['Fixes',v.n??'—'],['HDOP',v.hdop!=null?fmt(v.hdop):'—'],['Time to first fix',v.ttff_s!=null?fmt(v.ttff_s,0)+' s':'—']];
+  const html=rows.map(([k,x])=>`<div><span class="lbl">${k}</span><b>${x}</b></div>`).join('');const kv=p.body.querySelector('.acc-kv');if(kv.dataset.h!==html){kv.innerHTML=html;kv.dataset.h=html}},
+ draw(p){const v=p.v||{};const {ctx,w,h}=fit(p.body.querySelector('.acc-c'));ctx.clearRect(0,0,w,h);if(w<40)return;const cx=w/2,cy=h/2,R=Math.min(w,h)/2-10;
+  ctx.strokeStyle=alpha(COL.fg,.08);ctx.beginPath();ctx.moveTo(cx-R,cy);ctx.lineTo(cx+R,cy);ctx.moveTo(cx,cy-R);ctx.lineTo(cx,cy+R);ctx.stroke();
+  ctx.font=`9px ${MONO}`;ctx.textBaseline='middle';
+  if(v.cep95_m==null){ctx.fillStyle=COL.dim;ctx.textAlign='center';ctx.fillText('Waiting for fixes while still',cx,cy);return}
+  const top=Math.max(v.drms2_m||0,v.cep95_m,.5),k=R/top;
+  const circ=(r,c,lab,deg,dash)=>{ctx.setLineDash(dash||[]);ctx.strokeStyle=c;ctx.beginPath();ctx.arc(cx,cy,r*k,0,TAU);ctx.stroke();ctx.setLineDash([]);const t=deg*Math.PI/180;ctx.fillStyle=c;ctx.textAlign='left';ctx.fillText(lab,cx+Math.cos(t)*r*k+5,cy+Math.sin(t)*r*k)};
+  if(v.drms2_m)circ(v.drms2_m,alpha(COL.fg,.45),`2DRMS ${fmt(v.drms2_m,1)} m`,35,[3,4]);
+  circ(v.cep95_m,COL.warn,`95 % ${fmt(v.cep95_m,1)} m`,-35);circ(v.cep50_m,COL.ok,`50 % ${fmt(v.cep50_m,1)} m`,-70);
+  ctx.fillStyle=COL.fg;ctx.fillRect(cx-2,cy-2,4,4);
+  if(p.c50.length>1)chart(p.body.querySelector('.acc-ch'),[{data:p.c95,color:COL.warn},{data:p.c50,color:COL.ok}],{min:0})}};
+
+/* Home waypoint: arrow, distance and bearing back to the spot saved on the board's HOME page */
+const CARD=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+PANELS.nav={span:3,title:()=>'Home waypoint',
+ build(p){p.body.innerHTML=`<canvas class="nav-c"></canvas><div class="kv kv2 nav-kv"></div><div class="note">North is up. The arrow points from where the board is now to the spot saved on its HOME page.</div>`},
+ update(p,s){const v=s.values;p.v=v;const d=v.dist_m;
+  const rows=[['Distance',d==null?'—':d<1000?fmt(d,0)+' m':fmt(d/1000,2)+' km'],['Bearing',v.bearing!=null?`${fmt(v.bearing,0)}° ${CARD[Math.round(v.bearing/22.5)%16]}`:'—'],
+   ['Height to go',v.dalt_m!=null?(v.dalt_m>0?'+':'')+fmt(v.dalt_m,0)+' m':'—'],['ETA',v.eta_min!=null?fmt(v.eta_min,0)+' min':'—']];
+  const html=rows.map(([k,x])=>`<div><span class="lbl">${k}</span><b>${x}</b></div>`).join('');const kv=p.body.querySelector('.nav-kv');if(kv.dataset.h!==html){kv.innerHTML=html;kv.dataset.h=html}},
+ draw(p){const v=p.v||{};const {ctx,w,h}=fit(p.body.querySelector('.nav-c'));ctx.clearRect(0,0,w,h);if(w<40)return;const cx=w/2,cy=h/2,R=Math.min(w,h)/2-14;
+  ctx.strokeStyle=alpha(COL.fg,.15);ctx.beginPath();ctx.arc(cx,cy,R,0,TAU);ctx.stroke();
+  for(let a=0;a<360;a+=30){const t=a*Math.PI/180,l=a%90?4:8;ctx.beginPath();ctx.moveTo(cx+Math.sin(t)*(R-l),cy-Math.cos(t)*(R-l));ctx.lineTo(cx+Math.sin(t)*R,cy-Math.cos(t)*R);ctx.stroke()}
+  ctx.font=`9px ${MONO}`;ctx.fillStyle=COL.dim;ctx.textAlign='center';ctx.textBaseline='middle';[['N',0,-1],['E',1,0],['S',0,1],['W',-1,0]].forEach(([l,x,y])=>ctx.fillText(l,cx+x*(R+8),cy+y*(R+8)));
+  if(v.bearing==null){ctx.fillText('Waiting for a fix',cx,cy);return}
+  if(v.dist_m<8){ctx.fillStyle=COL.ok;ctx.beginPath();ctx.arc(cx,cy,6,0,TAU);ctx.fill();ctx.fillStyle=COL.fg;ctx.fillText('Here',cx,cy+18);return}
+  const a=v.bearing*Math.PI/180,dx=Math.sin(a),dy=-Math.cos(a);ctx.strokeStyle=COL.ok;ctx.fillStyle=COL.ok;ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(cx-dx*R*.55,cy-dy*R*.55);ctx.lineTo(cx+dx*(R-16),cy+dy*(R-16));ctx.stroke();ctx.lineWidth=1;
+  const hx=cx+dx*(R-18),hy=cy+dy*(R-18);ctx.beginPath();ctx.moveTo(cx+dx*(R-3),cy+dy*(R-3));ctx.lineTo(hx-dy*8,hy+dx*8);ctx.lineTo(hx+dy*8,hy-dx*8);ctx.closePath();ctx.fill()}};
+
+/* Antenna SWR estimate. The board can't measure reflected power; it reports how far a steady
+   reference signal sits below a baseline saved with a good antenna, and turns that drop into SWR. */
+const SWR_ZONES=[[1,1.5,'ok'],[1.5,2,'mid'],[2,3,'warn'],[3,6,'crit']];
+PANELS.swr={span:3,title:()=>'Antenna SWR (estimate)',
+ build(p){p.body.innerHTML=`<canvas class="swr-g"></canvas><div class="kv kv2 swr-kv"></div><span class="lbl">Mismatch loss over time, dB</span><canvas class="g-ch swr-ch"></canvas>
+   <div class="note">Estimated, not measured. The board has no directional coupler, so it can't see reflected power. It compares a steady reference signal with the baseline saved on its SWR page and treats any drop as mismatch loss, so cable loss, antenna position and fading count too.</div>`;p.loss=[]},
+ event(p,ev){if(ev.kind!=='sample')return;if(typeof ev.data.loss_db==='number')ring(p.loss,Math.max(0,ev.data.loss_db),240)},
+ update(p,s){const v=s.values;p.v=v;const ok=x=>x!=null&&x>-900;
+  const rows=[['SWR',v.swr!=null?fmt(v.swr,2)+' : 1':'—'],['Return loss',v.rl_db!=null?fmt(v.rl_db,1)+' dB':'—'],['Mismatch loss',v.loss_db!=null?fmt(Math.max(0,v.loss_db),2)+' dB':'—'],
+   ['|Γ|',v.gamma!=null?fmt(v.gamma,3):'—'],['Reference',ok(v.ref_dbm)?fmt(v.ref_dbm,1)+' dBm':'—'],['Baseline',v.base_dbm!=null?fmt(v.base_dbm,1)+' dBm':'—'],
+   ['Spread',v.sd_db!=null?fmt(v.sd_db,1)+' dB':'—'],['Floor',ok(v.floor_dbm)?fmt(v.floor_dbm,0)+' dBm':'—'],['State',esc(v.state||'—')]];
+  const html=rows.map(([k,x])=>`<div><span class="lbl">${k}</span><b>${x}</b></div>`).join('');const kv=p.body.querySelector('.swr-kv');if(kv.dataset.h!==html){kv.innerHTML=html;kv.dataset.h=html}},
+ draw(p){const v=p.v||{};const {ctx,w,h}=fit(p.body.querySelector('.swr-g'));ctx.clearRect(0,0,w,h);if(w<40)return;
+  const cx=w/2,cy=h-10,R=Math.max(20,Math.min(w/2-22,h-24)),ang=s=>Math.PI+clamp(Math.log(s)/Math.log(6),0,1)*Math.PI;
+  for(const [a,b,c] of SWR_ZONES){ctx.beginPath();ctx.arc(cx,cy,R,ang(a),ang(b));ctx.strokeStyle=alpha(COL[c],.8);ctx.lineWidth=6;ctx.stroke()}
+  ctx.lineWidth=1;ctx.fillStyle=COL.dim;ctx.font=`9px ${MONO}`;ctx.textAlign='center';ctx.textBaseline='middle';
+  for(const t of [1,1.5,2,3,6]){const a=ang(t);ctx.fillText(t===6?'6+':String(t),cx+Math.cos(a)*(R+13),cy+Math.sin(a)*(R+13))}
+  if(v.swr!=null){const a=ang(v.swr);ctx.strokeStyle=COL.fg;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(a)*(R-9),cy+Math.sin(a)*(R-9));ctx.stroke();ctx.lineWidth=1;
+   ctx.fillStyle=COL.fg;ctx.font=`500 16px ${MONO}`;ctx.fillText(v.swr>=9.95?'>10':fmt(v.swr,2),cx,cy-R*.45)}
+  else{ctx.fillStyle=COL.dim;ctx.font=`11px ${SANS}`;ctx.fillText(v.state==='NO BASE'?'Save a baseline on the board':v.state==='NO REF'?'No steady reference signal':'Waiting for data',cx,cy-R*.45)}
+  ctx.beginPath();ctx.arc(cx,cy,3,0,TAU);ctx.fillStyle=COL.fg;ctx.fill();
+  if(p.loss.length>1)chart(p.body.querySelector('.swr-ch'),[{data:p.loss,color:COL.warn}],{min:0})}};
 PANELS.generic={span:4,title:s=>s.label||'Data',
  build(p){p.body.innerHTML=`<canvas class="g-ch"></canvas><div class="g-leg"></div><div class="tiles t-grid"></div>`;p.hist={}},
  event(p,ev){if(ev.kind!=='sample')return;for(const [k,v] of Object.entries(ev.data))if(typeof v==='number'){(p.hist[k]=p.hist[k]||[]);ring(p.hist[k],v,200)}},
@@ -235,7 +306,7 @@ const HINTS={
  imu:'Print ax=.. ay=.. az=.. gx=.. gy=.. gz=.. or {"type":"imu",...}.',
  env:'Print temp=.. hum=.. pres=.. or {"type":"env","t":..,"h":..,"p":..}.',
  air:'Print co2=.. pm25=.. or {"type":"air",...}.',mesh:'Meshtastic firmware reports itself automatically.',generic:'Any key=value or JSON numbers appear here.'};
-const TYPE_NAME={gps:'GNSS',lora_rx:'LoRa packets',rf_sweep:'RF sweep',power:'Battery',imu:'IMU',env:'Environment',air:'Air quality',mesh:'Meshtastic',generic:'Data'};
+const TYPE_NAME={swr:'Antenna SWR',trip:'GPS trip',nav:'Home waypoint',fix_quality:'GPS accuracy',gps:'GNSS',lora_rx:'LoRa packets',rf_sweep:'RF sweep',power:'Battery',imu:'IMU',env:'Environment',air:'Air quality',mesh:'Meshtastic',generic:'Data'};
 const MISSING={span:3,title:()=>'Not reported yet',
  update(p,types,board){p.body.innerHTML=`<p class="c-dim hw-p">${esc(board.name)} has this hardware, but the firmware is not printing it. Each panel appears by itself once the data arrives.</p>`+
   types.map(t=>`<div class="miss"><b>${TYPE_NAME[t]||t}</b><span>${esc(HINTS[t]||'')}</span></div>`).join('')+`<p class="c-dim hw-p">Format details: docs/device-protocol.md</p>`}};
@@ -284,6 +355,7 @@ function render(D){
   const name=(d.hello&&d.hello.name)||b.name;
   el.querySelector('.hwname').textContent=name+(how==='guess'?' ?':'');
   el.querySelector('.hwname').title=how==='guess'?'Best guess from the USB ID and the data it sends. Pick the board to confirm.':'';
+  {let tx=el.querySelector('.hwtx');const rx=d.hello&&d.hello.tx===false;if(rx&&!tx){tx=document.createElement('span');tx.className='hwtx';tx.textContent='Receive only';tx.title='This firmware has no transmit code: the LoRa radio is asleep and its amplifier is powered off. Safe without a LoRa antenna.';el.querySelector('.hwname').after(tx)}else if(!rx&&tx)tx.remove()}
   el.querySelector('.hwsub').textContent=[d.port,d.usb?d.usb.bridge:d.description,d.vid?`${d.vid}:${d.pid}`:'',b.mcu,b.radio].filter(Boolean).join(' · ');
   const [lc,st]=STATE_TXT[d.state]||['wait',d.state];el.querySelector('.led').className='led '+(lc==='ok'?'':lc);
   el.querySelector('.hwstats').innerHTML=[['State',st],['Lines/s',d.rate],['Data',d.bytes>1e6?(d.bytes/1e6).toFixed(1)+' MB':(d.bytes/1e3).toFixed(1)+' kB'],['Formats',d.protocols.map(p=>p.name.replace(/ \(.*\)/,'')).join(', ')||'—']]
@@ -303,7 +375,7 @@ function render(D){
   for(const s of d.sensors){const pr=PANELS[s.type]||PANELS.generic;want_.set(s.id,{s,pr})}
   for(const [sid,{s,pr}] of want_){let p=D.panels.get(sid);if(!p){p=makePanel(D,sid,pr,pr.title(s));D.panels.set(sid,p)}p.s=s;p.meta.textContent=`${s.count.toLocaleString('en-US')} · ${now-s.t<3?'live':Math.round(now-s.t)+'s ago'}`;if(pr.update)pr.update(p,s,now)}
   for(const [sid,p] of D.panels)if(!want_.has(sid)){p.el.remove();D.panels.delete(sid)}
-  const seen=new Set(d.sensors.map(s=>s.type)),missing=(b.sensors||[]).filter(t=>!seen.has(t)&&!(t==='lora_rx'&&seen.has('mesh')));
+  const seen=new Set(d.sensors.map(s=>s.type)),off=new Set((d.hello&&d.hello.off)||[]),missing=(b.sensors||[]).filter(t=>!seen.has(t)&&!off.has(t)&&!(t==='lora_rx'&&seen.has('mesh')));
   if(missing.length&&d.state!=='released'){if(!D.missing)D.missing=makePanel(D,'__missing',MISSING,'Not reported yet');MISSING.update(D.missing,missing,b)}else if(D.missing){D.missing.el.remove();D.missing=null}
   const order=[...D.panels.values()].sort((a,z)=>z.preset.span-a.preset.span);if(D.missing)order.push(D.missing);order.push(D.console);
   order.forEach((p,i)=>{if(D.grid.children[i]!==p.el)D.grid.insertBefore(p.el,D.grid.children[i]||null)});

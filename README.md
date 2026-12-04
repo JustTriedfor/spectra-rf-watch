@@ -38,6 +38,7 @@ Server options:
 | `--serial-skip COM5,COM7` | Leave these ports alone |
 | `--serial-only COM12` | Use only these ports |
 | `--demo-device` | Add a virtual board that shows every device panel |
+| `--demo-gps` | Add a virtual Heltec V4 running gps-lab: a walk around a loop with trip, home and accuracy data |
 
 ### Windows: turn on location access
 
@@ -79,6 +80,10 @@ Plug in a USB board and a panel cluster for it appears under the radars. Unplug 
 | Environment | Temperature, humidity, pressure, dew point, light, gas |
 | Air quality | CO2, VOC and particulates, coloured by health bands |
 | Battery | Charge gauge (estimated from voltage when needed), voltage, current |
+| Antenna SWR | Estimated SWR gauge, return loss, mismatch loss over time (lora-lab) |
+| Trip | Speed, distance, moving time, max and average speed, climb and descent, speed chart (gps-lab) |
+| Home waypoint | Arrow, distance, bearing, height difference and ETA to the spot saved on the board (gps-lab) |
+| GPS accuracy | CEP 50 % and 95 % and 2DRMS circles drawn to scale, how they settle, time to first fix (gps-lab) |
 | Meshtastic | Log activity, nodes heard, last RSSI and SNR |
 | Anything else | Generic chart and tiles |
 
@@ -88,6 +93,15 @@ Every device also gets a **Serial console** showing each line and which parser t
 - **Release port**, which frees the port for flashing or a serial monitor
 
 If the board preset lists hardware the firmware is not printing yet, such as the GNSS on a Heltec V4, a **Not reported yet** panel says what to print to make it appear.
+
+A board running receive-only firmware, such as gps-lab, gets a **Receive only** badge, and the panels it has switched off aren't asked for.
+
+### Heltec V4 firmware
+
+[firmware/](firmware/README.md) has two firmwares for the Heltec WiFi LoRa 32 V4. Ready-to-flash images are on the [Releases](https://github.com/JustTriedfor/spectra-rf-watch/releases) page.
+
+- **lora-lab** (antenna version): spectrum scanner, SWR estimate, LoRa range tester, GNSS and battery. Its BEACON page transmits, so fit a good antenna.
+- **gps-lab** (GPS version): track map, way home, trip stats, GPS accuracy, sun times, battery. It has no transmit code at all, so it's safe with no LoRa antenna or one you're unsure of.
 
 Your own firmware can use the open JSON-lines format. [docs/device-protocol.md](docs/device-protocol.md) covers the formats, Arduino examples, and how to add board presets, parsers and panels.
 
@@ -147,6 +161,9 @@ spectra-rf-watch/
 │   │   ├── protocols.py     Format parsers (NMEA, sweeps, LoRa logs, JSON...)
 │   │   └── presets.py       Board and USB chip presets
 │   └── requirements.txt
+├── firmware/
+│   ├── heltec_v4_lora_lab/  Heltec V4 antenna version: scanner, SWR estimate, range test
+│   └── heltec_v4_gps_lab/   Heltec V4 GPS version: receive only, no transmit code
 ├── docs/
 │   └── device-protocol.md   Formats and how to add your own hardware
 ├── dist/

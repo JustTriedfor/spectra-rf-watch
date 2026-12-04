@@ -65,7 +65,8 @@ One JSON object per line, ending with `\n`. Mixing it with other output is fine.
 {"sensor":"probe2","type":"env","label":"Outside probe","temp":18.2}
 ```
 
-- `type` (or `t` when it is text) picks the panel: `imu`, `env`, `air`, `power`, `gps`, `lora_rx`, `rf_sweep`, `generic`.
+- `type` (or `t` when it is text) picks the panel: `imu`, `env`, `air`, `power`, `gps`, `lora_rx`, `rf_sweep`, `swr`, `trip`, `nav`, `fix_quality`, `generic`. The fields of `swr`, `trip`, `nav` and `fix_quality` are listed in [firmware/README.md](../firmware/README.md).
+- In the hello line, `"tx":false` shows a **Receive only** badge, and `"off":["rf_sweep","lora_rx"]` tells the dashboard not to ask for panels the firmware has switched off.
 - `sensor` (or `s`) gives the sensor its own id, so two of the same type get two panels.
 - `label` sets the panel title.
 - A flat object without `type` is sorted by key name.
