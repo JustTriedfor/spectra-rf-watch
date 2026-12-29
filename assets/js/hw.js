@@ -13,6 +13,8 @@ const $=s=>document.querySelector(s);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const TAU=Math.PI*2;
 const fmt=(v,d=1)=>v==null||Number.isNaN(v)?'—':(Math.abs(v)>=1000?Math.round(v).toLocaleString('en-US'):(+v).toFixed(d));
+/* A panel that fails on odd data must not take the other panels and devices with it. */
+const safely=(p,fn)=>{try{fn()}catch(e){if(!p.failed){p.failed=true;console.error(`panel ${p.h?p.h.textContent:''}`,e)}}};
 const hhmmss=t=>new Date(t*1000).toISOString().slice(11,19);
 
 const HW={seq:0,presets:null,boards:{},devs:new Map(),busy:false,ok:false,skew:0};
@@ -138,7 +140,7 @@ PANELS.gps={span:3,title:s=>s.label||'GNSS',
  update(p,s){const v=s.values;const fixTxt=v.fix>=3?'3D':v.fix===2?'2D':'No fix';const used=(v.sats||[]).filter(x=>x.used).length;
   const cells=[['Fix',`<span class="${v.fix>=2?'c-ok':'c-warn'}">${fixTxt}</span>`],['Satellites',`${v.sats_used??used} / ${v.sats_view??0}`],['HDOP',fmt(v.hdop)],
    ['Latitude',v.lat!=null?v.lat.toFixed(6):'—'],['Longitude',v.lon!=null?v.lon.toFixed(6):'—'],['Altitude',v.alt!=null?fmt(v.alt)+' m':'—'],
-   ['Speed',v.speed_kmh!=null?fmt(v.speed_kmh)+' km/h':'—'],['Course',v.course!=null?fmt(v.course,0)+'°':'—'],['UTC',v.utc?v.utc.replace(/(\d\d)(\d\d)(\d\d)/,'$1:$2:$3'):'—']];
+   ['Speed',v.speed_kmh!=null?fmt(v.speed_kmh)+' km/h':'—'],['Course',v.course!=null?fmt(v.course,0)+'°':'—'],['UTC',v.utc?esc(String(v.utc).padStart(6,'0')).replace(/(\d\d)(\d\d)(\d\d)/,'$1:$2:$3'):'—']];
   p.body.querySelector('.kv').innerHTML=cells.map(([k,x])=>`<div><span class="lbl">${k}</span><b>${x}</b></div>`).join('')},
  draw(p,now,s){const v=s.values,sats=v.sats||[];
   {const {ctx,w,h}=fit(p.body.querySelector('.gps-sky'));ctx.clearRect(0,0,w,h);const cx=w/2,cy=h/2,R=Math.min(w,h)/2-14;
@@ -175,7 +177,7 @@ PANELS.imu={span:4,title:s=>s.label||'IMU',
  event(p,ev){if(ev.kind!=='sample')return;const d=ev.data;['ax','ay','az'].forEach((k,i)=>{if(d[k]!=null)ring(p.a[i],d[k],200)});['gx','gy','gz'].forEach((k,i)=>{if(d[k]!=null)ring(p.g[i],d[k],200)})},
  att(v){let roll=v.roll,pitch=v.pitch;if(roll==null&&v.ay!=null&&v.az!=null)roll=Math.atan2(v.ay,v.az)*180/Math.PI;if(pitch==null&&v.ax!=null&&v.ay!=null&&v.az!=null)pitch=Math.atan2(-v.ax,Math.hypot(v.ay,v.az))*180/Math.PI;
   let hd=v.heading??v.yaw;if(hd==null&&v.mx!=null&&v.my!=null)hd=(Math.atan2(v.my,v.mx)*180/Math.PI+360)%360;return {roll,pitch,hd}},
- update(p,s){const v=s.values,{roll,pitch,hd}=this.att(v);const mag=v.ax!=null?Math.hypot(v.ax,v.ay||0,v.az||0):null;
+ update(p,s){const v=s.values,{roll,pitch,hd}=this.att(v);const mag=v.ax!=null&&v.ay!==null&&v.az!==null?Math.hypot(v.ax,v.ay||0,v.az||0):null;
   p.body.querySelector('.imu-kv').innerHTML=[['Roll',roll!=null?fmt(roll)+'°':'—'],['Pitch',pitch!=null?fmt(pitch)+'°':'—'],['Heading',hd!=null?fmt(hd,0)+'°':'—'],['|a|',mag!=null?fmt(mag,2):'—'],['Motion',mag==null?'—':Math.abs(mag-(mag>5?9.81:1))<(mag>5?.6:.06)?'Still':'Moving']].map(([k,x])=>`<div><span class="lbl">${k}</span><b>${x}</b></div>`).join('')},
  draw(p,now,s){const {roll,pitch,hd}=this.att(s.values);const {ctx,w,h}=fit(p.body.querySelector('.imu-att'));ctx.clearRect(0,0,w,h);const cx=w/2,cy=h/2,R=Math.min(w,h)/2-4;
   ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,TAU);ctx.clip();ctx.translate(cx,cy);ctx.rotate(-(roll||0)*Math.PI/180);const off=clamp(pitch||0,-60,60)/60*R;
@@ -250,7 +252,7 @@ PANELS.nav={span:3,title:()=>'Home waypoint',
   for(let a=0;a<360;a+=30){const t=a*Math.PI/180,l=a%90?4:8;ctx.beginPath();ctx.moveTo(cx+Math.sin(t)*(R-l),cy-Math.cos(t)*(R-l));ctx.lineTo(cx+Math.sin(t)*R,cy-Math.cos(t)*R);ctx.stroke()}
   ctx.font=`9px ${MONO}`;ctx.fillStyle=COL.dim;ctx.textAlign='center';ctx.textBaseline='middle';[['N',0,-1],['E',1,0],['S',0,1],['W',-1,0]].forEach(([l,x,y])=>ctx.fillText(l,cx+x*(R+8),cy+y*(R+8)));
   if(v.bearing==null){ctx.fillText('Waiting for a fix',cx,cy);return}
-  if(v.dist_m<8){ctx.fillStyle=COL.ok;ctx.beginPath();ctx.arc(cx,cy,6,0,TAU);ctx.fill();ctx.fillStyle=COL.fg;ctx.fillText('Here',cx,cy+18);return}
+  if(v.dist_m!=null&&v.dist_m<8){ctx.fillStyle=COL.ok;ctx.beginPath();ctx.arc(cx,cy,6,0,TAU);ctx.fill();ctx.fillStyle=COL.fg;ctx.fillText('Here',cx,cy+18);return}
   const a=v.bearing*Math.PI/180,dx=Math.sin(a),dy=-Math.cos(a);ctx.strokeStyle=COL.ok;ctx.fillStyle=COL.ok;ctx.lineWidth=3;
   ctx.beginPath();ctx.moveTo(cx-dx*R*.55,cy-dy*R*.55);ctx.lineTo(cx+dx*(R-16),cy+dy*(R-16));ctx.stroke();ctx.lineWidth=1;
   const hx=cx+dx*(R-18),hy=cy+dy*(R-18);ctx.beginPath();ctx.moveTo(cx+dx*(R-3),cy+dy*(R-3));ctx.lineTo(hx-dy*8,hy+dx*8);ctx.lineTo(hx+dy*8,hy-dx*8);ctx.closePath();ctx.fill()}};
@@ -281,7 +283,7 @@ PANELS.generic={span:4,title:s=>s.label||'Data',
  build(p){p.body.innerHTML=`<canvas class="g-ch"></canvas><div class="g-leg"></div><div class="tiles t-grid"></div>`;p.hist={}},
  event(p,ev){if(ev.kind!=='sample')return;for(const [k,v] of Object.entries(ev.data))if(typeof v==='number'){(p.hist[k]=p.hist[k]||[]);ring(p.hist[k],v,200)}},
  cols:[COL.fg,COL.ble,COL.ok,COL.warn,COL.crit,COL.mid],
- update(p,s){const keys=Object.keys(s.values).filter(k=>typeof s.values[k]==='number');p.body.querySelector('.g-leg').innerHTML=legend(keys.slice(0,6).map((k,i)=>[this.cols[i],k]));
+ update(p,s){const keys=Object.keys(s.values).filter(k=>typeof s.values[k]==='number'||s.values[k]===null);p.body.querySelector('.g-leg').innerHTML=legend(Object.keys(p.hist).slice(0,6).map((k,i)=>[this.cols[i],k]));
   p.body.querySelector('.t-grid').innerHTML=keys.slice(0,12).map(k=>`<div><span class="lbl">${esc(k)}</span><b>${fmt(s.values[k],2)}</b></div>`).join('')},
  draw(p){const keys=Object.keys(p.hist).slice(0,6);chart(p.body.querySelector('.g-ch'),keys.map((k,i)=>({data:p.hist[k],color:this.cols[i]})))}};
 
@@ -373,7 +375,7 @@ function render(D){
   // sensor panels
   const want_=new Map();
   for(const s of d.sensors){const pr=PANELS[s.type]||PANELS.generic;want_.set(s.id,{s,pr})}
-  for(const [sid,{s,pr}] of want_){let p=D.panels.get(sid);if(!p){p=makePanel(D,sid,pr,pr.title(s));D.panels.set(sid,p)}p.s=s;p.meta.textContent=`${s.count.toLocaleString('en-US')} · ${now-s.t<3?'live':Math.round(now-s.t)+'s ago'}`;if(pr.update)pr.update(p,s,now)}
+  for(const [sid,{s,pr}] of want_){let p=D.panels.get(sid);if(!p){p=makePanel(D,sid,pr,pr.title(s));D.panels.set(sid,p)}p.s=s;p.meta.textContent=`${s.count.toLocaleString('en-US')} · ${now-s.t<3?'live':Math.round(now-s.t)+'s ago'}`;if(pr.update)safely(p,()=>pr.update(p,s,now))}
   for(const [sid,p] of D.panels)if(!want_.has(sid)){p.el.remove();D.panels.delete(sid)}
   const seen=new Set(d.sensors.map(s=>s.type)),off=new Set((d.hello&&d.hello.off)||[]),missing=(b.sensors||[]).filter(t=>!seen.has(t)&&!off.has(t)&&!(t==='lora_rx'&&seen.has('mesh')));
   if(missing.length&&d.state!=='released'){if(!D.missing)D.missing=makePanel(D,'__missing',MISSING,'Not reported yet');MISSING.update(D.missing,missing,b)}else if(D.missing){D.missing.el.remove();D.missing=null}
@@ -401,7 +403,7 @@ async function poll(){
     for(const ev of st.events){const D=HW.devs.get(ev.dev);if(!D)continue;
       if(ev.kind==='line'){CONSOLE.line(D.console,ev);continue}
       let p=D.panels.get(ev.sid);if(!p){const s=D.pub.sensors.find(x=>x.id===ev.sid);if(!s)continue;const pr=PANELS[s.type]||PANELS.generic;p=makePanel(D,ev.sid,pr,pr.title(s));p.s=s;D.panels.set(ev.sid,p)}
-      if(p.preset.event)p.preset.event(p,ev)}
+      if(p.preset.event)safely(p,()=>p.preset.event(p,ev))}
     HW.seq=st.seq;
     for(const D of HW.devs.values())render(D);
     const n=HW.devs.size;$('#hw').hidden=!n;
@@ -416,12 +418,13 @@ let lastTick=0,lastDraw=0;
 function frame(t){
   if(!$('#hw').hidden&&!SP.isPaused()){
     const now=Date.now()/1000-HW.skew;
-    if(t-lastTick>300){lastTick=t;for(const D of HW.devs.values())for(const p of D.panels.values())if(p.preset.tick)p.preset.tick(p,now)}
-    if(t-lastDraw>(REDUCE?500:50)){lastDraw=t;for(const D of HW.devs.values())for(const p of D.panels.values())if(p.preset.draw&&p.s)p.preset.draw(p,now,p.s)}
+    if(t-lastTick>300){lastTick=t;for(const D of HW.devs.values())for(const p of D.panels.values())if(p.preset.tick)safely(p,()=>p.preset.tick(p,now))}
+    if(t-lastDraw>(REDUCE?500:50)){lastDraw=t;for(const D of HW.devs.values())for(const p of D.panels.values())if(p.preset.draw&&p.s)safely(p,()=>p.preset.draw(p,now,p.s))}
   }
   requestAnimationFrame(frame);
 }
 
+SP.PANELS=PANELS; // for tests/panels.test.js
 (async()=>{
   if(location.protocol==='file:')return;
   let ok=await loadPresets();

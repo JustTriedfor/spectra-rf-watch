@@ -186,6 +186,7 @@ spectra-rf-watch/
 
 ```sh
 python -m unittest discover -s tests
+node --test tests/panels.test.js
 ```
 
 They cover the device parsers and the Bluetooth and Wi-Fi classification. No packages, adapter or board needed. GitHub Actions runs them on every push and also compiles both firmwares.

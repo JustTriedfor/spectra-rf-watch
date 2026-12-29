@@ -71,6 +71,8 @@ One JSON object per line, ending with `\n`. Mixing it with other output is fine.
 - `label` sets the panel title.
 - A flat object without `type` is sorted by key name.
 
+**When a reading fails,** send the field as `null` or `nan` (what `printf` writes for a failed float). The panel then shows a dash. If you leave the field out, the last value stays on screen, and a stand-in number such as `-999` is shown as a real reading. In a sweep, a failed bin must stay in the list, because its place is its frequency. Lines of type `swr`, `trip`, `nav` and `fix_quality` are complete reports: a field that is missing there also becomes a dash.
+
 ## Arduino examples
 
 **Forward a GNSS module's NMEA** (for example an L76K on the Heltec V4's GNSS connector):

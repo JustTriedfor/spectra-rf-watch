@@ -198,7 +198,7 @@ class Nmea:
         v["sats"] = sats
         v["sats_view"] = len(sats)
         dev.touch(s)
-        if kind in ("GGA", "RMC") and v.get("lat") is not None and now - self.last_fix_emit >= 1:
+        if kind in ("GGA", "RMC") and v.get("lat") is not None and v.get("lon") is not None and now - self.last_fix_emit >= 1:
             self.last_fix_emit = now
             dev.emit(s, "fix", {"lat": v["lat"], "lon": v["lon"], "alt": v.get("alt"), "fix": v.get("fix", 0)})
         return True
@@ -288,6 +288,13 @@ _k("lora_rx", "rssi", "rssi")
 _k("lora_rx", "snr", "snr")
 _k("lora_rx", "freq_err", "freq_err", "ferr", "frequency_error")
 
+# Fields that hold a number, so any text in them ("N/A") is a failed reading.
+NUMERIC = ({canon for _, canon in KEYS.values()} | {"alt"}) - {"charging"}
+
+# Each line of these types is a complete report. The firmware leaves out what it cannot
+# work out, for example "swr" without a reference signal, so a missing field has no value.
+REPORTS = {"swr", "trip", "nav", "fix_quality"}
+
 # Short names that are only safe once the sensor type is known.
 TYPED_ALIASES = {
     "env": {"t": "temp", "h": "hum", "p": "pres", "alt": "alt"},
@@ -344,11 +351,20 @@ def _readings(body):
             if _num(v) is not None or (_failed(v) and (k.lower() in KEYS or k.lower() in ("alt", "altitude")))}
 
 
+def store_flat(dev, values, source):
+    """Sort the readings of a line without a type into sensors. A sensor that has never
+    given a value is not added for a failed reading: many boards print every field."""
+    for st, vals in classify(_readings(values)).items():
+        if st in dev.sensors or any(_num(v) is not None for v in vals.values()):
+            store(dev, st, vals, source=source)
+
+
 def store(dev, stype, values, sid=None, label=None, source="kv"):
     """Merge numeric values into a sensor and emit a (rate-limited) sample.
 
     A failed reading replaces the old value with None: this line is newer, so the
-    old value must not look live."""
+    old value must not look live. An unknown field that never held a number is not a
+    reading, so a null or a text such as "Inf" in it is left alone."""
     sid = sid or stype
     s = dev.sensor(sid, stype if stype in KNOWN_TYPES else "generic", label or TYPE_LABELS.get(stype, sid), source)
     clean = {}
@@ -356,7 +372,7 @@ def store(dev, stype, values, sid=None, label=None, source="kv"):
         n = _num(val)
         if n is not None:
             clean[k] = n
-        elif _failed(val):
+        elif k in NUMERIC or (_failed(val) and isinstance(s.values.get(k), (int, float))):
             s.values[k] = None
         elif isinstance(val, str) and len(val) < 80:
             s.values[k] = val
@@ -377,6 +393,8 @@ def _loads(line):
     try:
         return json.loads(line)
     except ValueError:
+        if len(line) > 4096:
+            raise
         return json.loads(BARE_NAN_RE.sub(lambda m: m.group(0) if m.group(0)[0] == '"' else "null", line))
 
 
@@ -412,8 +430,7 @@ class JsonLines:
             for k, body in nested.items():
                 self._one(dev, k if k in KNOWN_TYPES else None, k, None, body)
             return True
-        for st, vals in classify(_readings(obj)).items():
-            store(dev, st, vals, source=self.id)
+        store_flat(dev, obj, self.id)
         return True
 
     def _one(self, dev, stype, sid, label, body):
@@ -432,7 +449,7 @@ class JsonLines:
             return
         if stype == "gps" and isinstance(body.get("sats"), list):
             s = dev.sensor(sid or "gps", "gps", label or "GNSS", self.id)
-            s.values["sats"] = body.pop("sats")
+            s.values["sats"] = [x for x in body.pop("sats") if isinstance(x, dict)]
             s.values["sats_view"] = len(s.values["sats"])
         if stype is None:
             parts = classify(_readings(body))
@@ -449,9 +466,16 @@ class JsonLines:
                     return KEYS[kl][1]
                 return k
             body = {canon(k): v for k, v in body.items()}
+            if stype in REPORTS and (sid or stype) in dev.sensors:
+                old = dev.sensors[sid or stype].values
+                body = {**{k: None for k, v in old.items() if isinstance(v, (int, float))}, **body}
         s = store(dev, stype, body, sid=sid or stype, label=label, source=self.id)
-        if stype == "gps" and s.values.get("lat") is not None and s.values.get("lon") is not None:
-            s.values.setdefault("fix", 3)
+        if stype != "gps":
+            return
+        placed = s.values.get("lat") is not None and s.values.get("lon") is not None
+        if "fix" not in body and ("lat" in body or "lon" in body):  # work it out from the position
+            s.values["fix"] = (s.values.get("fix") or 3) if placed else 0
+        if placed:
             dev.emit(s, "fix", {"lat": s.values["lat"], "lon": s.values["lon"], "alt": s.values.get("alt"), "fix": s.values.get("fix")}, rate_limit=1.0)
 
 
@@ -460,10 +484,7 @@ def packet(dev, rssi, snr, data, length, source, sid=None):
     s = dev.sensor(sid or "lora", "lora_rx", "LoRa receiver", source)
     v = s.values
     v["packets"] = v.get("packets", 0) + 1
-    if _num(rssi) is not None:
-        v["rssi"] = _num(rssi)
-    if _num(snr) is not None:
-        v["snr"] = _num(snr)
+    v["rssi"], v["snr"] = _num(rssi), _num(snr)
     dev.touch(s)
     text = data if isinstance(data, str) else (json.dumps(data) if data is not None else "")
     dev.emit(s, "packet", {"rssi": _num(rssi), "snr": _num(snr), "len": _num(length) if length is not None else len(text),
@@ -562,7 +583,15 @@ def meshtastic_binary(dev):
 
 
 # ----------------------------------------------------------------- key=value
-KV_RE = re.compile(r"([A-Za-z_][\w.]*)\s*[:=]\s*(-?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|(?:nan|NaN|NAN|inf|INF)\b))")
+KV_RE = re.compile(r"(?<![A-Za-z_])([A-Za-z_][\w.]*)\s*[:=]\s*(-?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|(?:nan|NaN|inf|ovf)\b))")
+
+
+def _reading(text):
+    """The number in a text, or None for nan, inf and Arduino's ovf."""
+    try:
+        return _num(float(text))
+    except ValueError:
+        return None
 
 
 class KeyValue:
@@ -573,20 +602,20 @@ class KeyValue:
         pairs = KV_RE.findall(line)
         if not pairs:
             return False
-        vals = {k: float(v) for k, v in pairs}
+        vals = {k: _reading(v) for k, v in pairs}
         known = sum(1 for k in vals if k.lower() in KEYS or k.lower() in ("alt", "altitude"))
         if len(vals) < 2 and not known:
             return False
         # Mostly prose with a number or two in it is a log line, not data.
         if len(re.sub(KV_RE, "", line).split()) > 2 * len(vals) + 2:
             return False
-        for st, v in classify(vals).items():
-            store(dev, st, v, source=self.id)
+        store_flat(dev, vals, self.id)
         return True
 
 
 # ----------------------------------------------------------------- plain numbers
-NUMS_RE = re.compile(r"^\s*-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?:[\s,;\t]+-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)*\s*$")
+_N = r"-?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|nan|NaN|inf|ovf)"
+NUMS_RE = re.compile(r"^\s*%s(?:[\s,;\t]+%s)*\s*$" % (_N, _N))
 
 
 class Plotter:
@@ -596,8 +625,8 @@ class Plotter:
     def accept(self, line, dev):
         if not NUMS_RE.match(line):
             return False
-        nums = [float(x) for x in re.split(r"[\s,;\t]+", line.strip()) if x]
-        if not nums or len(nums) > 16:
+        nums = [_reading(x) for x in re.split(r"[\s,;\t]+", line.strip()) if x]
+        if len(nums) > 16 or all(n is None for n in nums):
             return False
         store(dev, "generic", {"ch%d" % (i + 1): n for i, n in enumerate(nums)}, sid="plot", label="Plotter", source=self.id)
         return True

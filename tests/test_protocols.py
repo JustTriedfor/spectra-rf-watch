@@ -151,10 +151,40 @@ class Json(unittest.TestCase):
         d.feed('{"temp": 20, "name": null}')
         self.assertEqual(list(d.sensors), ["env"])
 
+    def test_an_unknown_field_is_not_a_failed_reading(self):
+        d = FakeDevice()
+        d.feed('{"type":"env","temp":20,"error":null,"note":"Inf"}')
+        self.assertEqual(d.values("env"), {"temp": 20, "note": "Inf"})
+        d.feed('{"type":"generic","volts":5}', '{"type":"generic","volts":nan}')
+        self.assertEqual(d.values("generic"), {"volts": None})
+
+    def test_text_in_a_number_field_is_a_failed_reading(self):
+        d = FakeDevice()
+        d.feed('{"type":"gps","lat":1,"lon":2}', '{"type":"gps","lat":"N/A","lon":"N/A","sats":[null]}')
+        self.assertEqual((d.values("gps")["lat"], d.values("gps")["sats"]), (None, []))
+        self.assertEqual(d.values("gps")["fix"], 0)
+        d.feed('{"type":"gps","lat":1,"lon":2}')
+        self.assertEqual(d.values("gps")["fix"], 3)
+
+    def test_failed_readings_add_no_new_sensors(self):
+        d = FakeDevice()
+        d.feed('{"temp":20,"co2":null,"lat":null,"lon":null}', "level=INF boot ok", "level=inf boot ok")
+        self.assertEqual(list(d.sensors), ["env"])
+
+    def test_a_report_clears_what_it_leaves_out(self):
+        """The lines that lora-lab prints with and without a reference signal."""
+        d = FakeDevice()
+        d.feed('{"type":"swr","swr":1.40,"loss_db":0.12,"ref_dbm":-60.0,"base_dbm":-59.9,"state":"GOOD"}',
+               '{"type":"swr","ref_dbm":-999.0,"floor_dbm":-110.0,"state":"NO REF"}')
+        v = d.values("swr")
+        self.assertEqual((v["swr"], v["loss_db"], v["floor_dbm"], v["state"]), (None, None, -110.0, "NO REF"))
+
     def test_half_a_position_is_not_a_fix(self):
         d = FakeDevice()
         d.feed('{"type":"gps","lat":1,"lon":2}', '{"type":"gps","lat":50,"lon":NaN}')
         self.assertEqual([(e[2]["lat"], e[2]["lon"]) for e in d.events if e[1] == "fix"], [(1, 2)])
+        d.feed(nmea("GPGGA,123519,,,,,0,00,,,M,,M,,"))
+        self.assertEqual(sum(e[1] == "fix" for e in d.events), 1)
 
 
 class Feed(unittest.TestCase):
@@ -175,6 +205,11 @@ class Feed(unittest.TestCase):
 
 
 class LoRa(unittest.TestCase):
+    def test_a_packet_without_a_reading_does_not_keep_the_last_one(self):
+        d = FakeDevice()
+        d.feed('{"type":"lora_rx","rssi":-71,"snr":8,"data":"a"}', '{"type":"lora_rx","rssi":null,"snr":null,"data":"b"}')
+        self.assertEqual(d.values("lora"), {"packets": 2, "rssi": None, "snr": None})
+
     def test_reyax(self):
         d = FakeDevice()
         self.assertEqual(d.feed("+RCV=50,5,HELLO,-99,40"), "lora_log")
@@ -201,6 +236,13 @@ class Text(unittest.TestCase):
         d = FakeDevice()
         self.assertEqual(d.feed("1.5, -2, 3"), "plotter")
         self.assertEqual(d.values("plot"), {"ch1": 1.5, "ch2": -2.0, "ch3": 3.0})
+
+    def test_failed_readings(self):
+        d = FakeDevice()
+        d.feed("temp=24.5 hum=40", "temp=ovf hum=41", "3, 41", "nan, 42")
+        self.assertEqual(d.values("env"), {"temp": None, "hum": 41})
+        self.assertEqual(d.values("plot"), {"ch1": None, "ch2": 42})
+        self.assertIsNone(d.feed("nan"))
 
     def test_prose_is_not_data(self):
         self.assertIsNone(FakeDevice().feed("Booting, please wait a moment while the radio starts"))
