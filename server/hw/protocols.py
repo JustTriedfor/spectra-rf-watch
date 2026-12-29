@@ -20,6 +20,7 @@ The open format for your own firmware is JSON lines, described in
 docs/device-protocol.md.
 """
 import json
+import math
 import re
 import time
 
@@ -45,9 +46,18 @@ NMEA_RE = re.compile(r"^\$([A-Z]{2})([A-Z]{3}),(.*?)(?:\*([0-9A-Fa-f]{2}))?\s*$"
 
 def _f(s):
     try:
-        return float(s) if s not in ("", None) else None
+        x = float(s) if s not in ("", None) else None
     except ValueError:
         return None
+    return x if x is None or math.isfinite(x) else None
+
+
+def _i(s):
+    """A whole number from an NMEA field; 0 when it is empty or damaged."""
+    try:
+        return int(s or 0)
+    except ValueError:
+        return 0
 
 
 def _latlon(v, hemi, deg_digits):
@@ -88,9 +98,9 @@ class Nmea:
         if kind == "GGA" and len(f) >= 9:
             v["utc"] = f[0][:6] or v.get("utc")
             lat, lon = _latlon(f[1], f[2], 2), _latlon(f[3], f[4], 3)
-            q = int(f[5] or 0)
+            q = _i(f[5])
             v["quality"] = q
-            v["sats_used"] = int(f[6] or 0)
+            v["sats_used"] = _i(f[6])
             v["hdop"] = _f(f[7])
             v["alt"] = _f(f[8])
             if q > 0 and lat is not None:
@@ -279,11 +289,12 @@ def classify(values):
 def _num(x):
     if isinstance(x, bool):
         return int(x)
-    if isinstance(x, (int, float)):
-        return x
     try:
-        return float(x)
-    except (TypeError, ValueError):
+        n = x if isinstance(x, (int, float)) else float(x)
+        # Sensors print NaN when a read fails. NaN and Infinity are not valid JSON,
+        # so one of them would make the browser reject the whole update.
+        return n if math.isfinite(n) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -346,7 +357,8 @@ class JsonLines:
         if stype == "rf_sweep" and isinstance(body.get("v"), list):
             s = dev.sensor(sid or "sweep", "rf_sweep", label or "RF sweep", self.id)
             vals = [float(x) for x in body["v"] if _num(x) is not None]
-            f0, step = float(body.get("f", 0)), float(body.get("step", 1))
+            f0, step = _num(body.get("f")), _num(body.get("step"))
+            f0, step = float(f0 or 0), float(1 if step is None else step)
             s.values.update(f=f0, step=step, n=len(vals), peak=max(vals) if vals else None,
                             lo=min(s.values.get("lo", f0), f0), hi=max(s.values.get("hi", 0), f0 + step * len(vals)))
             dev.touch(s)

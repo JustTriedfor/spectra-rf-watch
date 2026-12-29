@@ -1,8 +1,16 @@
 # SPECTRA RF Watch
 
+[![Tests](https://github.com/JustTriedfor/spectra-rf-watch/actions/workflows/tests.yml/badge.svg)](https://github.com/JustTriedfor/spectra-rf-watch/actions/workflows/tests.yml)
+
+**[Try the live demo](https://justtriedfor.github.io/spectra-rf-watch/)** (simulated data, nothing to install)
+
 A browser dashboard for wireless awareness. It looks like an RF monitoring console, with Wi-Fi and Bluetooth LE radars, a spectrum waterfall, event logs, a packet inspector and threat readouts. Each finding comes with plain-language advice on what to do about it.
 
-It has two data sources, switched from the **Source** control at the top:
+![The dashboard on its simulated feed](docs/dashboard.png)
+
+*Simulated feed: the networks and devices in this picture are made up.*
+
+It has three data sources. The **Source** control at the top switches between live and simulated:
 
 - **Live sensor:** real Wi-Fi and Bluetooth LE scans from this computer, through a small local Python server.
 - **External devices:** USB boards such as LoRa radios, GNSS receivers and IMUs, found automatically and shown in their own panels (see below).
@@ -166,12 +174,21 @@ spectra-rf-watch/
 │   └── heltec_v4_gps_lab/   Heltec V4 GPS version: receive only, no transmit code
 ├── docs/
 │   └── device-protocol.md   Formats and how to add your own hardware
+├── tests/                   Parser and scan tests
 ├── dist/
 │   └── spectra-console.html Single-file, simulated-only snapshot
 └── README.md
 ```
 
 `dist/spectra-console.html` is an older self-contained copy for hosts that take one file. It only has the simulated feed.
+
+## Tests
+
+```sh
+python -m unittest discover -s tests
+```
+
+They cover the device parsers and the Bluetooth and Wi-Fi classification. No packages, adapter or board needed. GitHub Actions runs them on every push and also compiles both firmwares.
 
 ## Privacy and safety
 
@@ -180,3 +197,7 @@ spectra-rf-watch/
 - Scanning nearby networks is passive and legal in most places, but the names and addresses you see belong to other people. Do not publish them.
 
 Fonts are IBM Plex Sans and IBM Plex Mono from Google Fonts. The page respects `prefers-reduced-motion`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
