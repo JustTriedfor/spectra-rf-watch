@@ -27,6 +27,7 @@ import ble_scan  # noqa: E402
 import wifi_scan  # noqa: E402
 from hw import presets as hw_presets  # noqa: E402
 from hw.manager import HwManager  # noqa: E402
+from hw.protocols import to_json  # noqa: E402
 
 PRUNE_AFTER = 15 * 60  # forget devices not seen for this many seconds
 
@@ -290,7 +291,7 @@ class Handler(SimpleHTTPRequestHandler):
         return (self.headers.get("Host") or "").lower() in self.allowed_hosts
 
     def _json(self, obj, code=200):
-        data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        data = to_json(obj).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))

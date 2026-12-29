@@ -74,7 +74,7 @@ PANELS.rf_sweep={span:6,title:s=>s.label||'RF sweep',
   if(!prev||prev.v.length!==v.length||prev.step!==step)p.grid=null;
   const g=this.grid(p);if(!g)return;
   const i0=Math.round((start-g.lo)/g.step),fl=this.floor(g);
-  for(let i=0;i<v.length;i++){const k=i0+i;if(k<0||k>=g.n)continue;const a=g.avg[k];
+  for(let i=0;i<v.length;i++){const k=i0+i;if(k<0||k>=g.n||v[i]==null)continue;const a=g.avg[k];
     // a burst: a channel that is normally quiet (average near the floor) jumps well above it.
     // Always-on carriers such as a cell tower keep a high average and are not flagged.
     if(a>-199&&a<fl+6&&v[i]-fl>15&&ev.t-p.lastAct>2){p.lastAct=ev.t;const fq=g.lo+(k+.5)*g.step;p.acts.unshift({t:ev.t,f:fq,v:v[i],d:v[i]-fl});p.acts.length=Math.min(p.acts.length,5);
@@ -87,7 +87,7 @@ PANELS.rf_sweep={span:6,title:s=>s.label||'RF sweep',
   const n=clamp(Math.round((hi-lo)/step),1,4096);
   p.grid={lo,hi,step,n,cur:new Float32Array(n).fill(-200),avg:new Float32Array(n).fill(-200),max:new Float32Array(n).fill(-200),seen:new Float64Array(n)};
   p.off.width=n;const c=p.off.getContext('2d');c.fillStyle='#000';c.fillRect(0,0,n,p.off.height);p.row=c.createImageData(n,1);
-  for(const s of p.segs.values()){const i0=Math.round((s.start-lo)/step);s.v.forEach((x,i)=>{const k=i0+i;if(k>=0&&k<n){p.grid.cur[k]=p.grid.avg[k]=p.grid.max[k]=x;p.grid.seen[k]=s.t}})}
+  for(const s of p.segs.values()){const i0=Math.round((s.start-lo)/step);s.v.forEach((x,i)=>{const k=i0+i;if(k>=0&&k<n&&x!=null){p.grid.cur[k]=p.grid.avg[k]=p.grid.max[k]=x;p.grid.seen[k]=s.t}})}
   return p.grid;
  },
  tick(p,now){ // push one waterfall row and let max hold decay
@@ -195,10 +195,10 @@ function tilePanel(span,extra){return {span,title:s=>s.label,
  build(p){p.body.innerHTML=`${extra?'<canvas class="t-gauge"></canvas>':''}<div class="tiles t-grid"></div>`;p.hist={}},
  event(p,ev){if(ev.kind!=='sample')return;for(const [k,v] of Object.entries(ev.data)){if(typeof v!=='number')continue;(p.hist[k]=p.hist[k]||[]);ring(p.hist[k],v,120)}},
  fields(s){const v={...s.values};if(v.temp!=null&&v.hum!=null){const a=17.62,b=243.12,g=Math.log(v.hum/100)+a*v.temp/(b+v.temp);v.dew=b*g/(a-g)}if(v.vbat!=null&&v.soc==null&&v.vbat>2.5&&v.vbat<4.5)v.soc_est=clamp((v.vbat-3.3)/(4.15-3.3)*100,0,100);return v},
- update(p,s){const v=this.fields(s),g=p.body.querySelector('.t-grid');const keys=Object.keys(v).filter(k=>typeof v[k]==='number'&&k!=='soc_est');
+ update(p,s){const v=this.fields(s),g=p.body.querySelector('.t-grid');const keys=Object.keys(v).filter(k=>(typeof v[k]==='number'||v[k]===null)&&k!=='soc_est');
   if(p.keys!==keys.join()){p.keys=keys.join();g.innerHTML=keys.map(k=>`<div data-k="${esc(k)}"><span class="lbl">${esc((UNITS[k]||[k])[0])}</span><b></b><canvas></canvas></div>`).join('')}
   for(const k of keys){const el=g.querySelector(`[data-k="${CSS.escape(k)}"]`);if(!el)continue;const u=(UNITS[k]||[,''])[1],x=v[k],band=BANDS[k];
-   const b=el.querySelector('b');b.innerHTML=`${fmt(x,Math.abs(x)<10?2:1)}${u?`<small>${u}</small>`:''}`;b.className=band?(x>=band[1]?'c-crit':x>=band[0]?'c-warn':''):''}
+   const b=el.querySelector('b');b.innerHTML=`${fmt(x,Math.abs(x)<10?2:1)}${u?`<small>${u}</small>`:''}`;b.className=band&&x!=null?(x>=band[1]?'c-crit':x>=band[0]?'c-warn':''):''}
   p.v=v},
  draw(p){const g=p.body.querySelector('.t-grid');for(const el of g.children){const k=el.dataset.k,h=p.hist[k];if(h&&h.length>1)chart(el.querySelector('canvas'),[{data:h,color:COL.mid}],{bare:true})}
   if(extra&&p.v){const {ctx,w,h}=fit(p.body.querySelector('.t-gauge'));ctx.clearRect(0,0,w,h);const pct=p.v.soc??p.v.soc_est;const bw=Math.min(w-20,180),bh=26,x=(w-bw)/2,y=(h-bh)/2;

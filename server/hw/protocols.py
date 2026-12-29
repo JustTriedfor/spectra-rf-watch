@@ -38,6 +38,29 @@ class Sensor:
                 "values": self.values, "t": self.t, "count": self.count}
 
 
+# ------------------------------------------------------------- failed readings
+# Sensors print NaN when a read fails. NaN and Infinity are not valid JSON, so one
+# of them would make the browser reject the whole update. A failed reading becomes
+# None instead, which the dashboard shows as a dash.
+def finite(obj):
+    """A copy of obj with every NaN and Infinity in it replaced by None."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [finite(v) for v in obj]
+    return obj
+
+
+def to_json(obj):
+    """Compact JSON that a browser can always parse."""
+    try:
+        return json.dumps(obj, separators=(",", ":"), allow_nan=False)
+    except ValueError:
+        return json.dumps(finite(obj), separators=(",", ":"), allow_nan=False)
+
+
 # ----------------------------------------------------------------- NMEA 0183
 TALKERS = {"GP": "GPS", "GL": "GLONASS", "GA": "Galileo", "GB": "BeiDou", "BD": "BeiDou",
            "GQ": "QZSS", "GI": "NavIC", "GN": "Multi"}
@@ -66,6 +89,8 @@ def _latlon(v, hemi, deg_digits):
     try:
         d = float(v[:deg_digits]) + float(v[deg_digits:]) / 60.0
     except ValueError:
+        return None
+    if not math.isfinite(d):
         return None
     return -d if hemi in ("S", "W") else d
 
@@ -103,7 +128,7 @@ class Nmea:
             v["sats_used"] = _i(f[6])
             v["hdop"] = _f(f[7])
             v["alt"] = _f(f[8])
-            if q > 0 and lat is not None:
+            if q > 0 and lat is not None and lon is not None:
                 v["lat"], v["lon"] = lat, lon
             v.setdefault("fix", 0)
             if q == 0:
@@ -114,7 +139,7 @@ class Nmea:
             v["utc"] = f[0][:6] or v.get("utc")
             v["valid"] = f[1] == "A"
             lat, lon = _latlon(f[2], f[3], 2), _latlon(f[4], f[5], 3)
-            if f[1] == "A" and lat is not None:
+            if f[1] == "A" and lat is not None and lon is not None:
                 v["lat"], v["lon"] = lat, lon
             kn = _f(f[6])
             if kn is not None:
@@ -130,7 +155,7 @@ class Nmea:
                 v["speed_kmh"] = _f(f[6])
         elif kind == "GLL" and len(f) >= 6:
             lat, lon = _latlon(f[0], f[1], 2), _latlon(f[2], f[3], 3)
-            if f[5] == "A" and lat is not None:
+            if f[5] == "A" and lat is not None and lon is not None:
                 v["lat"], v["lon"] = lat, lon
         elif kind == "GSA" and len(f) >= 17:
             v["fix"] = int(f[1] or 1) if f[1] in ("1", "2", "3") else v.get("fix", 0)
@@ -183,6 +208,10 @@ class Nmea:
 SWEEP_RE = re.compile(r"^S,(\d+),(-?\d+(?:\.\d+)?),(\d+(?:\.\d+)?),(\d+),(.*)$")
 
 
+def _peak(vals):
+    return max((x for x in vals if x is not None), default=None)
+
+
 class RssiSweep:
     """S,<millis>,<freq MHz>,<step MHz>,<n>,<rssi_1>,...,<rssi_n>"""
     id, name = "rssi_sweep", "RSSI sweep lines (S,...)"
@@ -193,7 +222,8 @@ class RssiSweep:
             return False
         ms, f0, step, n, rest = m.groups()
         try:
-            vals = [float(x) for x in rest.split(",") if x != ""]
+            # The place in the list is the frequency, so a failed bin stays, as None.
+            vals = finite([float(x) for x in rest.split(",") if x != ""])
         except ValueError:
             return True
         n = int(n)
@@ -202,7 +232,7 @@ class RssiSweep:
         s = dev.sensor("sweep", "rf_sweep", "Sub-GHz sweep", self.id)
         f0, step = float(f0), float(step)
         lo, hi = s.values.get("lo"), s.values.get("hi")
-        s.values.update(f=f0, step=step, n=n, peak=max(vals), lo=f0 if lo is None else min(lo, f0),
+        s.values.update(f=f0, step=step, n=n, peak=_peak(vals), lo=f0 if lo is None else min(lo, f0),
                         hi=f0 + step * n if hi is None else max(hi, f0 + step * n), ms=int(ms))
         dev.touch(s)
         dev.emit(s, "sweep", {"f": f0, "step": step, "v": vals, "ms": int(ms)}, rate_limit=0)
@@ -291,15 +321,34 @@ def _num(x):
         return int(x)
     try:
         n = x if isinstance(x, (int, float)) else float(x)
-        # Sensors print NaN when a read fails. NaN and Infinity are not valid JSON,
-        # so one of them would make the browser reject the whole update.
         return n if math.isfinite(n) else None
     except (TypeError, ValueError, OverflowError):
         return None
 
 
+def _failed(x):
+    """True for a reading that is there but has no value: null, NaN or Infinity."""
+    if x is None:
+        return True
+    try:
+        return not math.isfinite(float(x))
+    except OverflowError:
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _readings(body):
+    """The numbers in a line, plus the failed readings of keys we know."""
+    return {k: v for k, v in body.items()
+            if _num(v) is not None or (_failed(v) and (k.lower() in KEYS or k.lower() in ("alt", "altitude")))}
+
+
 def store(dev, stype, values, sid=None, label=None, source="kv"):
-    """Merge numeric values into a sensor and emit a (rate-limited) sample."""
+    """Merge numeric values into a sensor and emit a (rate-limited) sample.
+
+    A failed reading replaces the old value with None: this line is newer, so the
+    old value must not look live."""
     sid = sid or stype
     s = dev.sensor(sid, stype if stype in KNOWN_TYPES else "generic", label or TYPE_LABELS.get(stype, sid), source)
     clean = {}
@@ -307,6 +356,8 @@ def store(dev, stype, values, sid=None, label=None, source="kv"):
         n = _num(val)
         if n is not None:
             clean[k] = n
+        elif _failed(val):
+            s.values[k] = None
         elif isinstance(val, str) and len(val) < 80:
             s.values[k] = val
     s.values.update(clean)
@@ -317,6 +368,18 @@ def store(dev, stype, values, sid=None, label=None, source="kv"):
 
 
 # ----------------------------------------------------------------- JSON lines
+# C prints a failed float as nan, which is not JSON in any parser. Strings are matched
+# first so that text inside them is left alone.
+BARE_NAN_RE = re.compile(r'"(?:\\.|[^"\\])*"|-?\b(?:nan|inf|infinity|ovf)\b', re.I)
+
+
+def _loads(line):
+    try:
+        return json.loads(line)
+    except ValueError:
+        return json.loads(BARE_NAN_RE.sub(lambda m: m.group(0) if m.group(0)[0] == '"' else "null", line))
+
+
 class JsonLines:
     """The open format: see docs/device-protocol.md."""
     id, name = "spectra_json", "JSON lines"
@@ -325,7 +388,7 @@ class JsonLines:
         if not (line.startswith("{") and line.endswith("}")):
             return False
         try:
-            obj = json.loads(line)
+            obj = _loads(line)
         except ValueError:
             return False
         if not isinstance(obj, dict):
@@ -349,17 +412,17 @@ class JsonLines:
             for k, body in nested.items():
                 self._one(dev, k if k in KNOWN_TYPES else None, k, None, body)
             return True
-        for st, vals in classify({k: v for k, v in obj.items() if _num(v) is not None}).items():
+        for st, vals in classify(_readings(obj)).items():
             store(dev, st, vals, source=self.id)
         return True
 
     def _one(self, dev, stype, sid, label, body):
         if stype == "rf_sweep" and isinstance(body.get("v"), list):
             s = dev.sensor(sid or "sweep", "rf_sweep", label or "RF sweep", self.id)
-            vals = [float(x) for x in body["v"] if _num(x) is not None]
+            vals = [None if _num(x) is None else float(_num(x)) for x in body["v"]]
             f0, step = _num(body.get("f")), _num(body.get("step"))
             f0, step = float(f0 or 0), float(1 if step is None else step)
-            s.values.update(f=f0, step=step, n=len(vals), peak=max(vals) if vals else None,
+            s.values.update(f=f0, step=step, n=len(vals), peak=_peak(vals),
                             lo=min(s.values.get("lo", f0), f0), hi=max(s.values.get("hi", 0), f0 + step * len(vals)))
             dev.touch(s)
             dev.emit(s, "sweep", {"f": f0, "step": step, "v": vals}, rate_limit=0)
@@ -372,7 +435,7 @@ class JsonLines:
             s.values["sats"] = body.pop("sats")
             s.values["sats_view"] = len(s.values["sats"])
         if stype is None:
-            parts = classify({k: v for k, v in body.items() if _num(v) is not None})
+            parts = classify(_readings(body))
             stype = max(parts, key=lambda k: len(parts[k])) if parts else "generic"
             body = {KEYS.get(k.lower(), (None, k))[1]: v for k, v in body.items()}
         else:
@@ -387,9 +450,9 @@ class JsonLines:
                 return k
             body = {canon(k): v for k, v in body.items()}
         s = store(dev, stype, body, sid=sid or stype, label=label, source=self.id)
-        if stype == "gps" and s.values.get("lat") is not None:
+        if stype == "gps" and s.values.get("lat") is not None and s.values.get("lon") is not None:
             s.values.setdefault("fix", 3)
-            dev.emit(s, "fix", {"lat": s.values["lat"], "lon": s.values.get("lon"), "alt": s.values.get("alt"), "fix": s.values.get("fix")}, rate_limit=1.0)
+            dev.emit(s, "fix", {"lat": s.values["lat"], "lon": s.values["lon"], "alt": s.values.get("alt"), "fix": s.values.get("fix")}, rate_limit=1.0)
 
 
 # ----------------------------------------------------------------- LoRa packets
@@ -499,7 +562,7 @@ def meshtastic_binary(dev):
 
 
 # ----------------------------------------------------------------- key=value
-KV_RE = re.compile(r"([A-Za-z_][\w.]*)\s*[:=]\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)")
+KV_RE = re.compile(r"([A-Za-z_][\w.]*)\s*[:=]\s*(-?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|(?:nan|NaN|NAN|inf|INF)\b))")
 
 
 class KeyValue:

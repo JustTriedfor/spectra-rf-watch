@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server"))
 
-from hw.protocols import Sensor, make_parsers  # noqa: E402
+from hw.protocols import Sensor, make_parsers, to_json  # noqa: E402
 
 
 class FakeDevice:
@@ -98,6 +98,16 @@ class Sweep(unittest.TestCase):
         d.feed("S,1000,920.0,0.5,4,-110,-90")
         self.assertNotIn("sweep", d.sensors)
 
+    def test_a_failed_bin_keeps_its_place(self):
+        """The place in the list is the frequency, so the peak must not move."""
+        for line in ("S,1000,920,1,4,-100,nan,-50,-100", '{"type":"rf_sweep","f":920,"step":1,"v":[-100,NaN,-50,-100]}',
+                     '{"type":"rf_sweep","f":920,"step":1,"v":[-100,null,-50,-100]}'):
+            with self.subTest(line):
+                d = FakeDevice()
+                d.feed(line)
+                self.assertEqual(d.events[-1][2]["v"], [-100, None, -50, -100])
+                self.assertEqual((d.values("sweep")["peak"], d.values("sweep")["hi"]), (-50, 924))
+
     def test_json_sweep_without_a_frequency(self):
         d = FakeDevice()
         d.feed('{"type":"rf_sweep","f":null,"step":null,"v":[-100,-90]}')
@@ -121,21 +131,47 @@ class Json(unittest.TestCase):
         d.feed('{"spectra":1,"name":"node"}')
         self.assertEqual(d.hello["name"], "node")
 
-    def test_failed_reads_never_reach_the_browser(self):
-        """json.dumps writes NaN and Infinity as they are, and a browser's JSON.parse rejects them."""
+    def test_a_failed_read_becomes_none(self):
         for line in ('{"temp": NaN, "hum": 40}', '{"temp": Infinity, "hum": 40}', '{"temp": 1e999, "hum": 40}',
-                     '{"type":"env","t":NaN,"hum":40}', '{"type":"env","temp":"nan","hum":40}', "temp=1e999 hum=40"):
+                     '{"temp": nan, "hum": 40}', '{"temp": -inf, "hum": 40}', '{"temp": null, "hum": 40}',
+                     '{"type":"env","t":nan,"hum":40}', '{"type":"env","temp":"nan","hum":40}',
+                     '{"env":{"temp":NaN,"hum":40}}', "temp=nan hum=40", "temp=1e999 hum=40"):
             with self.subTest(line):
                 d = FakeDevice()
-                d.feed(line)
-                self.assertEqual(d.values("env")["hum"], 40)
-                self.assertNotIsInstance(d.values("env").get("temp"), float)
-                json.dumps([d.values("env"), d.events], allow_nan=False)
+                d.feed('{"temp": 24.5}', line)
+                self.assertEqual(d.values("env"), {"temp": None, "hum": 40})
 
-    def test_a_failed_read_keeps_the_last_good_value(self):
+    def test_text_that_looks_like_a_failed_read_is_kept(self):
         d = FakeDevice()
-        d.feed('{"temp": 24.5}', '{"temp": NaN}')
-        self.assertEqual(d.values("env")["temp"], 24.5)
+        d.feed('{"type":"env","t":nan,"note":"nan, inf"}')
+        self.assertEqual(d.values("env"), {"temp": None, "note": "nan, inf"})
+
+    def test_an_unknown_null_makes_no_sensor(self):
+        d = FakeDevice()
+        d.feed('{"temp": 20, "name": null}')
+        self.assertEqual(list(d.sensors), ["env"])
+
+    def test_half_a_position_is_not_a_fix(self):
+        d = FakeDevice()
+        d.feed('{"type":"gps","lat":1,"lon":2}', '{"type":"gps","lat":50,"lon":NaN}')
+        self.assertEqual([(e[2]["lat"], e[2]["lon"]) for e in d.events if e[1] == "fix"], [(1, 2)])
+
+
+class Feed(unittest.TestCase):
+    """json.dumps writes NaN and Infinity as they are, and a browser's JSON.parse rejects them."""
+
+    def test_no_line_can_break_the_feed(self):
+        def reject(name):
+            raise AssertionError(name)
+        for line in ("S,1000,920.0,0.5,3,-110,nan,-90", "S,1000,920.0,0.5,2,nan,-inf",
+                     '{"type":"rf_sweep","f":1e308,"step":1e308,"v":[-100,-50]}',
+                     '{"type":"gps","lat":1,"lon":2,"sats":[{"prn":"1","snr":NaN}]}',
+                     '{"spectra":1,"name":"node","vbat":NaN,"cal":[NaN,1]}',
+                     "$GPGLL,481e999,N,01131.000,E,123519,A", "$GPRMC,123519,A,4807.038,N,nan1,E,010.0,084.4,230326,,"):
+            with self.subTest(line):
+                d = FakeDevice()
+                self.assertIsNotNone(d.feed(line))
+                json.loads(to_json([d.hello, [s.public() for s in d.sensors.values()], d.events]), parse_constant=reject)
 
 
 class LoRa(unittest.TestCase):
