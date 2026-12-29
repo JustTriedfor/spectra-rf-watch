@@ -13,8 +13,8 @@ const $=s=>document.querySelector(s);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const TAU=Math.PI*2;
 const fmt=(v,d=1)=>v==null||Number.isNaN(v)?'—':(Math.abs(v)>=1000?Math.round(v).toLocaleString('en-US'):(+v).toFixed(d));
-/* A panel that fails on odd data must not take the other panels and devices with it. */
-const safely=(p,fn)=>{try{fn()}catch(e){if(!p.failed){p.failed=true;console.error(`panel ${p.h?p.h.textContent:''}`,e)}}};
+/* A panel or device that fails on odd data must not take the others with it. */
+const safely=(p,fn)=>{try{fn()}catch(e){if(!p.failed){p.failed=true;console.error(p.h?`panel ${p.h.textContent}`:`device ${p.id}`,e)}}};
 const hhmmss=t=>new Date(t*1000).toISOString().slice(11,19);
 
 const HW={seq:0,presets:null,boards:{},devs:new Map(),busy:false,ok:false,skew:0};
@@ -111,9 +111,10 @@ PANELS.rf_sweep={span:6,title:s=>s.label||'RF sweep',
   for(const b of BAND_PLANS){if(b.hi<=lo||b.lo>=hi)continue;const x0=Math.max(L,X(b.lo)),x1=Math.min(R,X(b.hi));const lane=lanes.findIndex(l=>l.every(([a,z])=>x1<a-2||x0>z+2));if(lane<0)continue;lanes[lane].push([x0,x1]);
     const y=2+lane*9;ctx.fillStyle=b.cell?alpha(COL.warn,.5):alpha(COL.ble,.55);ctx.fillRect(x0,y+6,x1-x0,1.5);ctx.fillStyle=b.cell?COL.warn:COL.ble;ctx.textAlign='left';ctx.textBaseline='top';ctx.fillText(b.n,x0+2,y-1)}
   ctx.textAlign='right';ctx.textBaseline='middle';
-  for(let v=vmax;v>=vmin;v-=(vmax-vmin>50?20:10)){const y=Y(v);ctx.strokeStyle=alpha(COL.fg,.06);ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(R,y);ctx.stroke();ctx.fillStyle=COL.dim;ctx.fillText(v,L-5,y)}
-  ctx.textAlign='center';ctx.textBaseline='bottom';const span=hi-lo,st=span>40?10:span>15?5:span>6?2:1;
-  for(let f=Math.ceil(lo/st)*st;f<=hi;f+=st){ctx.fillStyle=COL.dim;ctx.fillText(f,X(f),h);ctx.strokeStyle=alpha(COL.fg,.05);ctx.beginPath();ctx.moveTo(X(f),top);ctx.lineTo(X(f),bot);ctx.stroke()}
+  const vs=vmax-vmin>50?Math.ceil((vmax-vmin)/200)*20:10; // few lines, whatever the board sends
+  for(let i=0,v=vmax;i<20&&v>=vmin;i++,v-=vs){const y=Y(v);ctx.strokeStyle=alpha(COL.fg,.06);ctx.beginPath();ctx.moveTo(L,y);ctx.lineTo(R,y);ctx.stroke();ctx.fillStyle=COL.dim;ctx.fillText(v,L-5,y)}
+  ctx.textAlign='center';ctx.textBaseline='bottom';const span=hi-lo,st=span>200?10**Math.ceil(Math.log10(span/20)):span>40?10:span>15?5:span>6?2:1;
+  for(let i=0,f=Math.ceil(lo/st)*st;i<30&&f<=hi;i++,f+=st){ctx.fillStyle=COL.dim;ctx.fillText(f,X(f),h);ctx.strokeStyle=alpha(COL.fg,.05);ctx.beginPath();ctx.moveTo(X(f),top);ctx.lineTo(X(f),bot);ctx.stroke()}
   // avg fill, max hold, live trace
   ctx.beginPath();ctx.moveTo(XB(0),bot);for(let k=0;k<g.n;k++)ctx.lineTo(XB(k),Y(g.avg[k]>-199?g.avg[k]:vmin));ctx.lineTo(XB(g.n-1),bot);ctx.closePath();ctx.fillStyle=alpha(COL.fg,.06);ctx.fill();
   ctx.beginPath();for(let k=0;k<g.n;k++){const y=Y(g.max[k]>-199?g.max[k]:vmin);k?ctx.lineTo(XB(k),y):ctx.moveTo(XB(k),y)}ctx.strokeStyle=alpha(COL.warn,.5);ctx.stroke();
@@ -377,7 +378,7 @@ function render(D){
   for(const s of d.sensors){const pr=PANELS[s.type]||PANELS.generic;want_.set(s.id,{s,pr})}
   for(const [sid,{s,pr}] of want_){let p=D.panels.get(sid);if(!p){p=makePanel(D,sid,pr,pr.title(s));D.panels.set(sid,p)}p.s=s;p.meta.textContent=`${s.count.toLocaleString('en-US')} · ${now-s.t<3?'live':Math.round(now-s.t)+'s ago'}`;if(pr.update)safely(p,()=>pr.update(p,s,now))}
   for(const [sid,p] of D.panels)if(!want_.has(sid)){p.el.remove();D.panels.delete(sid)}
-  const seen=new Set(d.sensors.map(s=>s.type)),off=new Set((d.hello&&d.hello.off)||[]),missing=(b.sensors||[]).filter(t=>!seen.has(t)&&!off.has(t)&&!(t==='lora_rx'&&seen.has('mesh')));
+  const seen=new Set(d.sensors.map(s=>s.type)),off=new Set(d.hello&&Array.isArray(d.hello.off)?d.hello.off:[]),missing=(b.sensors||[]).filter(t=>!seen.has(t)&&!off.has(t)&&!(t==='lora_rx'&&seen.has('mesh')));
   if(missing.length&&d.state!=='released'){if(!D.missing)D.missing=makePanel(D,'__missing',MISSING,'Not reported yet');MISSING.update(D.missing,missing,b)}else if(D.missing){D.missing.el.remove();D.missing=null}
   const order=[...D.panels.values()].sort((a,z)=>z.preset.span-a.preset.span);if(D.missing)order.push(D.missing);order.push(D.console);
   order.forEach((p,i)=>{if(D.grid.children[i]!==p.el)D.grid.insertBefore(p.el,D.grid.children[i]||null)});
@@ -405,7 +406,7 @@ async function poll(){
       let p=D.panels.get(ev.sid);if(!p){const s=D.pub.sensors.find(x=>x.id===ev.sid);if(!s)continue;const pr=PANELS[s.type]||PANELS.generic;p=makePanel(D,ev.sid,pr,pr.title(s));p.s=s;D.panels.set(ev.sid,p)}
       if(p.preset.event)safely(p,()=>p.preset.event(p,ev))}
     HW.seq=st.seq;
-    for(const D of HW.devs.values())render(D);
+    for(const D of HW.devs.values())safely(D,()=>render(D));
     const n=HW.devs.size;$('#hw').hidden=!n;
     $('#hwMeta').textContent=n?`${n} connected${st.ignored.length?` · ${st.ignored.length} other port${st.ignored.length>1?'s':''} skipped`:''}`:'';
     const lu=$('#ledU');if(lu){const live=[...HW.devs.values()].some(D=>D.pub.state==='live');lu.className='led'+(n?(live?'':' wait'):' off');lu.title=n?`${n} USB device${n>1?'s':''}`:'No USB devices'}

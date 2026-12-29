@@ -6,6 +6,7 @@ No packages and no hardware needed.
 import json
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server"))
@@ -171,6 +172,35 @@ class Json(unittest.TestCase):
         d.feed('{"temp":20,"co2":null,"lat":null,"lon":null}', "level=INF boot ok", "level=inf boot ok")
         self.assertEqual(list(d.sensors), ["env"])
 
+    def test_a_failed_reading_is_the_same_in_every_format(self):
+        for good, bad in [("moisture=5 flow=6", "moisture=nan flow=7"),
+                          ('{"moisture":5,"flow":6}', '{"moisture":nan,"flow":7}'),
+                          ('{"moisture":5,"flow":6}', '{"moisture":null,"flow":7}'),
+                          ('{"type":"generic","moisture":5,"flow":6}', '{"type":"generic","moisture":null,"flow":7}')]:
+            d = FakeDevice()
+            d.feed(good, bad)
+            self.assertEqual(d.values("generic"), {"moisture": None, "flow": 7}, bad)
+
+    def test_the_fix_status_of_the_board_wins(self):
+        d = FakeDevice()
+        d.feed('{"type":"gps","lat":1,"lon":2,"fix":0}', '{"type":"gps","lat":1,"lon":2}')
+        self.assertEqual(d.values("gps")["fix"], 0)
+        d.feed('{"type":"gps","fix":2}', '{"type":"gps","lat":1,"lon":2}')
+        self.assertEqual(d.values("gps")["fix"], 2)
+        d = FakeDevice()
+        d.feed('{"type":"gps","lat":1,"lon":2}', '{"type":"gps","fix":0}', '{"type":"gps","lat":1,"lon":2}')
+        self.assertEqual(d.values("gps")["fix"], 0)
+
+    def test_a_position_without_a_status_is_a_fix(self):
+        for line in ('{"type":"gps","lat":1,"lon":2}', '{"type":"gps","lat":1,"lon":2,"fix":null}',
+                     '{"lat":1,"lon":2}', "lat=1 lon=2"):
+            d = FakeDevice()
+            d.feed(line)
+            self.assertEqual((d.values("gps")["fix"], [e[1] for e in d.events]), (3, ["sample", "fix"]), line)
+        d = FakeDevice()
+        d.feed('{"lat":1,"lon":2,"fix":0}')
+        self.assertEqual((d.values("gps")["fix"], list(d.sensors)), (0, ["gps"]))
+
     def test_a_report_clears_what_it_leaves_out(self):
         """The lines that lora-lab prints with and without a reference signal."""
         d = FakeDevice()
@@ -243,6 +273,18 @@ class Text(unittest.TestCase):
         self.assertEqual(d.values("env"), {"temp": None, "hum": 41})
         self.assertEqual(d.values("plot"), {"ch1": None, "ch2": 42})
         self.assertIsNone(d.feed("nan"))
+
+    def test_failed_reading_with_a_unit(self):
+        d = FakeDevice()
+        d.feed("Temp: 24.5C Hum: 40%", "Temp: nanC Hum: nan%")
+        self.assertEqual(d.values("env"), {"temp": None, "hum": None})
+        self.assertIsNone(d.feed("level=info"))
+
+    def test_a_long_garbage_line_is_quick(self):
+        start = time.perf_counter()
+        for text in ("a", "a1", "1_", "3fa9", "a.", "a "):
+            FakeDevice().feed(text * (16000 // len(text)))
+        self.assertLess(time.perf_counter() - start, 2)
 
     def test_prose_is_not_data(self):
         self.assertIsNone(FakeDevice().feed("Booting, please wait a moment while the radio starts"))

@@ -292,7 +292,8 @@ _k("lora_rx", "freq_err", "freq_err", "ferr", "frequency_error")
 NUMERIC = ({canon for _, canon in KEYS.values()} | {"alt"}) - {"charging"}
 
 # Each line of these types is a complete report. The firmware leaves out what it cannot
-# work out, for example "swr" without a reference signal, so a missing field has no value.
+# work out, for example "swr" without a reference signal, so a missing field must not
+# keep its old value.
 REPORTS = {"swr", "trip", "nav", "fix_quality"}
 
 # Short names that are only safe once the sensor type is known.
@@ -317,6 +318,9 @@ def classify(values):
         kl = k.lower()
         if kl in ("alt", "altitude"):
             out.setdefault("gps" if has_latlon else "env", {})["alt"] = val
+            continue
+        if kl == "fix" and has_latlon:
+            out.setdefault("gps", {})["fix"] = val
             continue
         st, canon = KEYS.get(kl, ("generic", k))
         out.setdefault(st, {})[canon] = val
@@ -354,9 +358,24 @@ def _readings(body):
 def store_flat(dev, values, source):
     """Sort the readings of a line without a type into sensors. A sensor that has never
     given a value is not added for a failed reading: many boards print every field."""
-    for st, vals in classify(_readings(values)).items():
+    for st, vals in classify({k: v for k, v in values.items() if _num(v) is not None or _failed(v)}).items():
         if st in dev.sensors or any(_num(v) is not None for v in vals.values()):
-            store(dev, st, vals, source=source)
+            s = store(dev, st, vals, source=source)
+            if st == "gps":
+                locate(dev, s, vals)
+
+
+def locate(dev, s, body):
+    """Finish a GNSS reading. When the board sends a position but never a fix status,
+    the status is worked out from the position."""
+    placed = s.values.get("lat") is not None and s.values.get("lon") is not None
+    if _num(body.get("fix")) is not None:
+        s.fix_from_position = False
+    elif ("lat" in body or "lon" in body) and ("fix" not in s.values or getattr(s, "fix_from_position", False)):
+        s.fix_from_position = True
+        s.values["fix"] = 3 if placed else 0
+    if placed and ("lat" in body or "lon" in body):
+        dev.emit(s, "fix", {"lat": s.values["lat"], "lon": s.values["lon"], "alt": s.values.get("alt"), "fix": s.values.get("fix")}, rate_limit=1.0)
 
 
 def store(dev, stype, values, sid=None, label=None, source="kv"):
@@ -470,13 +489,8 @@ class JsonLines:
                 old = dev.sensors[sid or stype].values
                 body = {**{k: None for k, v in old.items() if isinstance(v, (int, float))}, **body}
         s = store(dev, stype, body, sid=sid or stype, label=label, source=self.id)
-        if stype != "gps":
-            return
-        placed = s.values.get("lat") is not None and s.values.get("lon") is not None
-        if "fix" not in body and ("lat" in body or "lon" in body):  # work it out from the position
-            s.values["fix"] = (s.values.get("fix") or 3) if placed else 0
-        if placed:
-            dev.emit(s, "fix", {"lat": s.values["lat"], "lon": s.values["lon"], "alt": s.values.get("alt"), "fix": s.values.get("fix")}, rate_limit=1.0)
+        if stype == "gps":
+            locate(dev, s, body)
 
 
 # ----------------------------------------------------------------- LoRa packets
@@ -583,7 +597,7 @@ def meshtastic_binary(dev):
 
 
 # ----------------------------------------------------------------- key=value
-KV_RE = re.compile(r"(?<![A-Za-z_])([A-Za-z_][\w.]*)\s*[:=]\s*(-?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|(?:nan|NaN|inf|ovf)\b))")
+KV_RE = re.compile(r"(?<![A-Za-z_])([A-Za-z_][\w.]{0,40})\s*[:=]\s*(-?(?:\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|(?:nan|NaN|inf|ovf)(?=[CFV]?\b)))")
 
 
 def _reading(text):

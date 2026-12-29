@@ -1,4 +1,4 @@
-// The device panels with missing readings. Run from the project folder: node --test tests/panels.test.js
+// The device panels with missing or odd readings. Run from the project folder: node --test tests/panels.test.js
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -6,19 +6,39 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-// Just enough of a page: elements remember what was written to them, and the canvas remembers text and line colours.
-let drawn;
+// Just enough of a page: elements remember what was written to them, and the canvas remembers text and counts calls.
+let drawn = { text: [], calls: 0 };
 const ctx = new Proxy({}, {
-  get: (o, k) => k in o ? o[k] : k === 'fillText' ? t => drawn.text.push(String(t)) : k === 'stroke' ? () => drawn.strokes.push(o.strokeStyle) : () => ({ data: [] }),
+  get: (o, k) => k in o ? o[k] : (...a) => {
+    if (++drawn.calls > 1e5) throw new Error('drawing does not end');
+    if (k === 'fillText') drawn.text.push(String(a[0]));
+    return { data: [] };
+  },
 });
 const element = () => {
-  const found = {};
-  return { innerHTML: '', textContent: '', dataset: {}, children: [], querySelector: q => found[q] ??= element() };
+  const found = {}, el = {
+    innerHTML: '', textContent: '', dataset: {}, children: [], style: { setProperty() {} }, classList: { toggle() {} },
+    querySelector: q => found[q] ??= element(), querySelectorAll: () => [], getContext: () => ctx,
+    setAttribute() {}, addEventListener() {}, after() {}, remove() {},
+    appendChild: c => el.children.push(c), insertBefore: c => el.children.push(c),
+  };
+  return el;
 };
 const COL = new Proxy({}, { get: (_, k) => String(k) });
-const SPECTRA = { COL, fit: () => ({ ctx, w: 200, h: 100 }), alpha: c => c, esc: s => String(s).replace(/</g, '&lt;'), MONO: '', SANS: '', REDUCE: false };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'assets', 'js', 'hw.js'), 'utf8'),
-  { window: { SPECTRA }, document: { querySelector: element }, location: { protocol: 'file:' }, localStorage: { getItem: () => null }, CSS: { escape: String }, console });
+
+// Load the real hw.js. With an answer for api/hw it runs as on the page; otherwise only its panels are used.
+function load(answer) {
+  const page = element(), errors = [], timers = [];
+  const SPECTRA = { COL, fit: () => ({ ctx, w: 200, h: 100 }), alpha: c => c, esc: t => String(t).replace(/</g, '&lt;'), MONO: '', SANS: '', REDUCE: false, isPaused: () => false, log() {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'assets', 'js', 'hw.js'), 'utf8'), {
+    window: { SPECTRA }, document: { querySelector: page.querySelector, createElement: element }, location: { protocol: answer ? 'http:' : 'file:' },
+    localStorage: { getItem: () => null, setItem() {} }, CSS: { escape: String }, console: { error: (...a) => errors.push(a.join(' ')) },
+    fetch: async url => ({ ok: true, json: async () => url.includes('presets') ? { boards: [{ id: 'b', name: 'Board', sensors: ['env', 'gps'] }] } : answer }),
+    setInterval: f => timers.push(f), setTimeout, requestAnimationFrame: f => timers.push(f),
+  });
+  return { SPECTRA, page, errors, timers };
+}
+const { SPECTRA } = load();
 
 // Show readings one after the other, as the page does; null is a failed reading.
 function show(type, ...readings) {
@@ -26,12 +46,13 @@ function show(type, ...readings) {
   preset.build(p, { key: 'x' });
   for (const values of readings) {
     const s = { values };
-    if (preset.event) preset.event(p, { kind: 'sample', t: 1, data: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null)) });
-    preset.update(p, s, 1);
-    drawn = { text: [], strokes: [] };
-    preset.draw(p, 1, s);
+    if (preset.event && type === 'rf_sweep') preset.event(p, { kind: 'sweep', t: 1, data: values });
+    else if (preset.event) preset.event(p, { kind: 'sample', t: 1, data: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null)) });
+    if (preset.update) preset.update(p, s, 1);
+    drawn = { text: [], calls: 0 };
+    if (preset.draw) preset.draw(p, 1, s);
   }
-  return { html: q => p.body.querySelector(q).innerHTML, ...drawn };
+  return { html: q => p.body.querySelector(q).innerHTML, text_of: q => p.body.querySelector(q).textContent, ...drawn };
 }
 
 test('a generic panel keeps the tile, and its legend matches the lines', () => {
@@ -65,6 +86,39 @@ test('every panel can show only failed readings', () => {
   for (const [type, keys] of Object.entries({
     env: 'temp hum pres alt', air: 'co2 pm25', power: 'vbat soc ma', gps: 'lat lon alt hdop speed_kmh course sats_used', imu: 'ax ay az gx gy gz roll pitch heading',
     swr: 'swr loss_db rl_db gamma ref_dbm base_dbm floor_dbm', trip: 'dist_km speed_kmh moving_min', nav: 'dist_m bearing dalt_m eta_min', fix_quality: 'cep50_m cep95_m drms2_m',
-    lora_rx: 'rssi snr', generic: 'a b',
+    lora_rx: 'rssi snr', mesh: 'rssi snr', generic: 'a b',
   })) assert.doesNotThrow(() => show(type, none(keys)), type);
+});
+
+test('a failed sweep bin is a gap, not a peak', () => {
+  const r = show('rf_sweep', { f: 900, step: 1, v: [-100, null, -60, -100] });
+  assert.equal(r.text_of('.r-peak'), '902.50 MHz -60 dBm');
+});
+
+test('a sweep in the wrong unit does not freeze the page', () => {
+  for (const sweep of [{ f: 920e6, step: 200000, v: Array(50).fill(-100) }, { f: 1e17, step: 1, v: [-100, -50] }, { f: 900, step: 1, v: [1e30, -100] }])
+    assert.doesNotThrow(() => show('rf_sweep', sweep));
+});
+
+test('the frequency axis of a normal sweep is unchanged', () => {
+  const r = show('rf_sweep', { f: 860, step: 1, v: Array(68).fill(-100) });
+  assert.deepEqual(r.text.filter(t => /^\d{3}$/.test(t)), ['860', '870', '880', '890', '900', '910', '920']);
+});
+
+test('one bad panel or device does not hide the others', async () => {
+  const sensor = (type, values) => ({ id: type, type, label: type, count: 1, t: 1, values });
+  const device = (id, hello, sensors) => ({ id, key: id, port: id, state: 'live', rate: 1, bytes: 1, protocols: [], candidates: ['b'], native_usb: true, hello, sensors });
+  const { SPECTRA: S, page, errors, timers } = load({
+    now: 1, seq: 1, ignored: [], events: [{ dev: 'one', sid: 'env', kind: 'sample', t: 1, data: { temp: 20 } }],
+    devices: [device('one', { off: 5 }, [sensor('imu', { ax: 1 }), sensor('env', { temp: 20 })]),
+      device('two', null, [sensor('env', { temp: 21 })]), { ...device('broken', null, []), protocols: null }, device('last', null, [sensor('env', { temp: 22 })])],
+  });
+  S.PANELS.imu.update = S.PANELS.imu.draw = () => { throw new Error('odd data') };
+  await new Promise(done => setTimeout(done, 20));
+  timers.at(-1)(1000); // draw one frame
+  assert.equal(page.querySelector('#hw').hidden, false);
+  assert.equal(page.querySelector('#ledU').title, '4 USB devices');
+  const panels = page.querySelector('#hwDevs').children.map(d => d.querySelector('.hwgrid').children.map(p => p.dataset.k));
+  assert.deepEqual(JSON.parse(JSON.stringify(panels)), [['imu', 'env', '__missing', '__console'], ['env', '__missing', '__console'], [], ['env', '__missing', '__console']]);
+  assert.equal(errors.length, 2);
 });

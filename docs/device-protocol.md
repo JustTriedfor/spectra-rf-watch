@@ -65,7 +65,15 @@ One JSON object per line, ending with `\n`. Mixing it with other output is fine.
 {"sensor":"probe2","type":"env","label":"Outside probe","temp":18.2}
 ```
 
-- `type` (or `t` when it is text) picks the panel: `imu`, `env`, `air`, `power`, `gps`, `lora_rx`, `rf_sweep`, `swr`, `trip`, `nav`, `fix_quality`, `generic`. The fields of `swr`, `trip`, `nav` and `fix_quality` are listed in [firmware/README.md](../firmware/README.md).
+- `type` (or `t` when it is text) picks the panel: `imu`, `env`, `air`, `power`, `gps`, `lora_rx`, `rf_sweep`, `swr`, `trip`, `nav`, `fix_quality`, `generic`. Four types come from the lab firmwares, described in [firmware/README.md](../firmware/README.md):
+
+  | Type | Fields |
+  |---|---|
+  | `swr` | `swr`, `loss_db`, `rl_db`, `gamma`, `ref_dbm`, `base_dbm`, `sd_db`, `floor_dbm`, `state` |
+  | `trip` | `dist_km`, `speed_kmh`, `max_kmh`, `avg_kmh`, `moving_min`, `gain_m`, `loss_m` |
+  | `nav` | `dist_m`, `bearing`, `dalt_m`, `eta_min`, `rel_bearing` |
+  | `fix_quality` | `cep50_m`, `cep95_m`, `drms2_m`, `vsd_m`, `n`, `hdop`, `ttff_s` |
+
 - In the hello line, `"tx":false` shows a **Receive only** badge, and `"off":["rf_sweep","lora_rx"]` tells the dashboard not to ask for panels the firmware has switched off.
 - `sensor` (or `s`) gives the sensor its own id, so two of the same type get two panels.
 - `label` sets the panel title.
