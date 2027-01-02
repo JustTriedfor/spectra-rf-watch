@@ -47,6 +47,8 @@ Server options:
 | `--serial-only COM12` | Use only these ports |
 | `--demo-device` | Add a virtual board that shows every device panel |
 | `--demo-gps` | Add a virtual Heltec V4 running gps-lab: a walk around a loop with trip, home and accuracy data |
+| `--record captures` | Save what each USB board sends to a file in this folder ([how it works](docs/device-protocol.md#recording-a-board-and-playing-it-back)) |
+| `--replay FILE` | Play a recording back as if its board were connected |
 
 ### Windows: turn on location access
 
@@ -64,7 +66,7 @@ Windows only returns Wi-Fi scan results to apps that have location access. If th
 | Frame inspector | Real bytes: Wi-Fi beacon information elements, or the BLE advert rebuilt from its parsed fields. |
 | Clients, probe requests, deauth frames | **Not available.** Seeing these needs a Wi-Fi adapter in monitor mode, which Windows does not offer. |
 
-The sensor keeps devices in memory only. Nothing is written to disk.
+The sensor keeps devices in memory only. Nothing is written to disk unless you start it with `--record`, which saves what USB boards send. Those files can contain your position.
 
 ## External devices
 
@@ -167,6 +169,7 @@ spectra-rf-watch/
 │   ├── hw/
 │   │   ├── manager.py       USB serial discovery and readers
 │   │   ├── protocols.py     Format parsers (NMEA, sweeps, LoRa logs, JSON...)
+│   │   ├── recording.py     Recordings of what a board sent
 │   │   └── presets.py       Board and USB chip presets
 │   └── requirements.txt
 ├── firmware/
@@ -174,7 +177,7 @@ spectra-rf-watch/
 │   └── heltec_v4_gps_lab/   Heltec V4 GPS version: receive only, no transmit code
 ├── docs/
 │   └── device-protocol.md   Formats and how to add your own hardware
-├── tests/                   Parser and scan tests
+├── tests/                   Parser, recording, panel and scan tests
 ├── dist/
 │   └── spectra-console.html Single-file, simulated-only snapshot
 └── README.md

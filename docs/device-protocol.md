@@ -145,3 +145,19 @@ server\.venv\Scripts\python server\spectra_server.py --demo-device
 ```
 
 This adds a virtual board that prints made-up GNSS, IMU, LoRa, environment, air-quality and battery lines through the same parsers.
+
+## Recording a board and playing it back
+
+`--record` saves what every USB board sends, and `--replay` plays such a file back as if the board were connected. Use it to send someone a problem they can see for themselves, or to work on a parser or panel without the board.
+
+```powershell
+server\.venv\Scripts\python server\spectra_server.py --record captures
+server\.venv\Scripts\python server\spectra_server.py --no-serial --replay captures\COM5-20270102-130000.jsonl
+```
+
+- Each board gets its own file, which starts when its first data arrives. Recording stops at 100 MB per file.
+- The device bar has **Stop** and **Play again** for a recording.
+- A recording is plain text, one JSON object per line. `t` is the time in seconds, `d` is text as it arrived, and `x` is hex for bytes that are not text. `baud` marks the moments the port was opened.
+- Data received while Spectra is still finding the baud rate can be partly missing.
+
+**Look through a recording before you share it.** If the board has a GNSS receiver, the file shows where you were. It also holds any message, name or password the board printed. The board's USB serial number is left out.

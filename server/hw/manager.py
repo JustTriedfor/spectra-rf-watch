@@ -12,8 +12,10 @@
 """
 import collections
 import json
+import os
 import threading
 import time
+import types
 
 try:
     import serial
@@ -28,12 +30,15 @@ except Exception as e:  # pragma: no cover
 
 from . import presets
 from .protocols import PROTOCOL_NAMES, Sensor, make_parsers, meshtastic_binary
+from .recording import Recorder, entries, read_header
 
 NATIVE_USB_VIDS = {0x303A, 0x239A, 0x2E8A, 0x2886, 0x16C0, 0x0483, 0x1915, 0x2341, 0x0D28}
 MESH_MAGIC = b"\x94\xc3"
 
 
 class Device:
+    virtual = False  # True for devices that are not a serial port
+
     def __init__(self, mgr, p):
         self.mgr = mgr
         self.id = p.device
@@ -64,6 +69,8 @@ class Device:
         self.thread = None
         self.stop_evt = threading.Event()
         self.ser = None
+        self.buf = b""
+        self.recorder = Recorder(mgr.record, self, mgr.log) if mgr.record and not self.virtual else None
 
     # ------------------------------------------------ used by the parsers
     def sensor(self, sid, stype, label, source):
@@ -111,6 +118,8 @@ class Device:
         if self.thread and self.thread is not threading.current_thread():
             self.thread.join(timeout=2)
         self.thread = None
+        if self.recorder:
+            self.recorder.close()
 
     def _open(self):
         s = serial.Serial()
@@ -148,8 +157,10 @@ class Device:
                 self.stop_evt.wait(2)
 
     def _read_loop(self):
-        buf = b""
+        self.buf = b""
         opened = time.time()
+        if self.recorder:
+            self.recorder.opened(self.baud)
         probe_bytes, probe_printable, probe_newlines = 0, 0, 0
         while not self.stop_evt.is_set():
             try:
@@ -160,17 +171,8 @@ class Device:
                 return
             now = time.time()
             if not chunk:
-                with self.mgr.lock:
-                    if self.state == "live" and self.last and now - self.last > 10:
-                        self.state = "silent"
-                    elif self.state == "listening" and now - opened > 5:
-                        self.state = "silent"
+                self._idle(now, opened)
                 continue
-            self.bytes += len(chunk)
-            if MESH_MAGIC in chunk:
-                with self.mgr.lock:
-                    meshtastic_binary(self)
-                    self.protocols["meshtastic"] += 1
             # auto-baud on UART bridges: garbage means the wrong speed
             if not self.native and not self.fixed_baud and now - opened < 6:
                 probe_bytes += len(chunk)
@@ -180,17 +182,35 @@ class Device:
                     i = self.bauds.index(self.baud) if self.baud in self.bauds else -1
                     self.baud = self.bauds[(i + 1) % len(self.bauds)]
                     with self.mgr.lock:
+                        self.bytes += len(chunk)
                         self.state = "baud"
                     self.mgr.log("hw", "%s  unreadable, trying %d baud" % (self.port, self.baud))
                     return
-            buf += chunk
-            if len(buf) > 16384 and b"\n" not in buf:
-                buf = b""
-                continue
-            *lines, buf = buf.split(b"\n")
-            with self.mgr.lock:
-                for raw in lines:
-                    self._line(raw.rstrip(b"\r"), now)
+            if self.recorder:
+                self.recorder.data(chunk)
+            self._feed(chunk, now)
+
+    def _idle(self, now, opened):
+        with self.mgr.lock:
+            if self.state == "live" and self.last and now - self.last > 10:
+                self.state = "silent"
+            elif self.state == "listening" and now - opened > 5:
+                self.state = "silent"
+
+    def _feed(self, chunk, now):
+        """Take bytes as they arrive, from a port or a recording, and parse the whole lines."""
+        with self.mgr.lock:
+            self.bytes += len(chunk)
+            if MESH_MAGIC in chunk:
+                meshtastic_binary(self)
+                self.protocols["meshtastic"] += 1
+            self.buf += chunk
+            if len(self.buf) > 16384 and b"\n" not in self.buf:
+                self.buf = b""
+                return
+            *lines, self.buf = self.buf.split(b"\n")
+            for raw in lines:
+                self._line(raw.rstrip(b"\r"), now)
 
     def _line(self, raw, now):
         if not raw:
@@ -228,7 +248,7 @@ class Device:
             "manufacturer": self.manufacturer, "product": self.product,
             "usb": self.usb, "candidates": self.candidates, "hello": self.hello,
             "state": self.state, "error": self.error, "baud": None if self.native else self.baud,
-            "native_usb": self.native, "bytes": self.bytes, "rate": self.rate(now),
+            "native_usb": self.native, "replay": isinstance(self, ReplayDevice), "bytes": self.bytes, "rate": self.rate(now),
             "protocols": [{"id": k, "name": PROTOCOL_NAMES.get(k, k), "lines": n} for k, n in self.protocols.most_common()],
             "sensors": [s.public() for s in self.sensors.values()],
             "stats": dict(self.stats), "first": self.first, "last": self.last,
@@ -236,9 +256,12 @@ class Device:
 
 
 class HwManager:
-    def __init__(self, log, enabled=True, skip=(), only=(), demo=False, demo_gps=False):
+    def __init__(self, log, enabled=True, skip=(), only=(), demo=False, demo_gps=False,
+                 record=None, replay=()):
         self.demo = demo
         self.demo_gps = demo_gps
+        self.record = record  # folder for recordings, or None
+        self.replay = replay  # recordings to play back
         self.lock = threading.RLock()
         self._log = log
         self.enabled = enabled and HAVE_SERIAL
@@ -269,6 +292,11 @@ class HwManager:
             d = DemoGpsLab(self)
             self.devices[d.id] = d
             self.log("hw", "DEMO  virtual gps-lab board started (--demo-gps)")
+            d.start()
+        for path in self.replay:
+            d = ReplayDevice(self, path)
+            self.devices[d.id] = d
+            self.log("hw", "%s  playing back %s" % (d.port, path))
             d.start()
         if not self.enabled:
             return
@@ -308,7 +336,7 @@ class HwManager:
                     d = Device(self, p)
                     self.devices[p.device] = d
                     new.append(d)
-            gone = [d for k, d in self.devices.items() if k not in present and not isinstance(d, (DemoDevice, DemoGpsLab))]
+            gone = [d for k, d in self.devices.items() if k not in present and not d.virtual]
             for d in gone:
                 del self.devices[d.id]
         for d in gone:
@@ -362,7 +390,7 @@ class HwManager:
             self.log("hw", "%s  released" % d.port)
         elif action == "attach":
             self.released.discard(d.key)
-            if d.thread is None:
+            if d.thread is None or not d.thread.is_alive():  # a recording that ended plays again
                 d.start()
             self.log("hw", "%s  attached" % d.port)
         elif action == "baud":
@@ -380,13 +408,59 @@ class HwManager:
             return d.public(time.time())
 
 
+# ---------------------------------------------------------------- recordings
+class ReplayDevice(Device):
+    """Plays a recording back at the speed it was made, through the same parsers."""
+    virtual = True
+
+    def __init__(self, mgr, path):
+        head = read_header(path)
+        name = "REPLAY " + os.path.splitext(os.path.basename(path))[0]
+        n = 1
+        while name + ("" if n == 1 else " (%d)" % n) in mgr.devices:
+            n += 1
+        p = types.SimpleNamespace(device=name + ("" if n == 1 else " (%d)" % n), vid=head["vid"], pid=head["pid"], serial_number=None,
+                                  description=head["description"] or "Recording", manufacturer=head["manufacturer"], product=head["product"])
+        super().__init__(mgr, p)
+        self.native = True  # no baud rate to choose
+        self.path = path
+
+    def run(self):
+        opened, start = time.time(), time.monotonic()
+        with self.mgr.lock:  # start afresh when it is played again
+            self.sensors, self.parsers = {}, make_parsers()
+            self.protocols.clear()
+            self.line_times.clear()
+            self.hello, self.stats, self.buf, self.bytes, self.last = None, {}, b"", 0, None
+            self.state = "listening"
+        try:
+            for t, kind, value in entries(self.path):
+                while (wait := t - (time.monotonic() - start)) > 0:
+                    if self.stop_evt.wait(min(wait, 0.25)):
+                        return
+                    self._idle(time.time(), opened)
+                if self.stop_evt.is_set():
+                    return
+                if kind == "data":
+                    self._feed(value, time.time())
+                else:  # the port was opened again: a half line from before is lost
+                    self.buf = b""
+        except OSError as e:
+            with self.mgr.lock:
+                self.state, self.error = "error", "Cannot read the recording: %s" % str(e)[:120]
+            return
+        with self.mgr.lock:
+            self.state = "ended"
+        self.mgr.log("hw", "%s  recording ended" % self.port)
+
+
 # ---------------------------------------------------------------- demo device
 class DemoDevice(Device):
     """A virtual board that prints made-up GNSS, IMU, LoRa, environment, air and
     battery lines through the same parsers. Only created with --demo-device."""
+    virtual = True
 
     def __init__(self, mgr):
-        import types
         p = types.SimpleNamespace(device="DEMO", vid=None, pid=None, serial_number="demo",
                                   description="Demo device (--demo-device)", manufacturer=None, product=None)
         super().__init__(mgr, p)
@@ -470,9 +544,9 @@ class DemoDevice(Device):
 class DemoGpsLab(Device):
     """A virtual Heltec V4 running gps-lab: someone walking a loop, with the trip, home
     and accuracy lines the real firmware prints. Only created with --demo-gps."""
+    virtual = True
 
     def __init__(self, mgr):
-        import types
         p = types.SimpleNamespace(device="DEMO-GPS", vid=None, pid=None, serial_number="demo-gps",
                                   description="Demo gps-lab board (--demo-gps)", manufacturer=None, product=None)
         super().__init__(mgr, p)

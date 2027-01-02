@@ -3,8 +3,8 @@
 
 Scans Wi-Fi and Bluetooth LE on this machine, listens to USB serial devices
 (LoRa boards, GNSS receivers, IMUs...) and serves the dashboard with a
-small JSON API. Nothing is written to disk and, by default, the server only
-listens on 127.0.0.1.
+small JSON API. Nothing is written to disk unless you ask for it with --record
+and, by default, the server only listens on 127.0.0.1.
 
     python server/spectra_server.py            # then open http://127.0.0.1:8787
     python server/spectra_server.py --port 9000 --no-ble
@@ -28,7 +28,9 @@ import wifi_scan  # noqa: E402
 from hw import presets as hw_presets  # noqa: E402
 from hw.manager import HwManager  # noqa: E402
 from hw.protocols import to_json  # noqa: E402
+from hw.recording import read_header  # noqa: E402
 
+SERVED = {"index.html", "assets", "dist", "docs"}  # the only parts of the project folder a browser can ask for
 PRUNE_AFTER = 15 * 60  # forget devices not seen for this many seconds
 
 
@@ -324,9 +326,19 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(r) if r else self._json({"error": "not found"}, 404)
         if u.path.startswith("/api/"):
             return self._json({"error": "not found"}, 404)
-        if u.path.startswith("/server") or "/." in u.path:
+        if not self._served():
             return self.send_error(404)
         return super().do_GET()
+
+    def do_HEAD(self):
+        if not self._host_ok() or not self._served():
+            return self.send_error(404)
+        return super().do_HEAD()
+
+    def _served(self):
+        # look at the file the path leads to: the same file can be asked for in many spellings
+        rel = os.path.relpath(self.translate_path(self.path), ROOT).replace(os.sep, "/")
+        return rel == "." or (rel.split("/")[0] in SERVED and "/." not in rel)
 
     def do_POST(self):
         if not self._host_ok():
@@ -361,7 +373,17 @@ def main():
     ap.add_argument("--serial-only", default="", help="comma-separated ports to use, ignoring all others")
     ap.add_argument("--demo-device", action="store_true", help="add a virtual board that shows every panel preset")
     ap.add_argument("--demo-gps", action="store_true", help="add a virtual Heltec V4 running gps-lab")
+    ap.add_argument("--record", metavar="FOLDER", help="save what each USB device sends to a file in this folder")
+    ap.add_argument("--replay", metavar="FILE", action="append", default=[], help="play a recording back as if its board were connected; can be repeated")
     args = ap.parse_args()
+    try:
+        if args.record:
+            args.record = os.path.abspath(args.record)
+            os.makedirs(args.record, exist_ok=True)
+        for path in args.replay:
+            read_header(path)
+    except (OSError, ValueError) as e:
+        ap.error(str(e))
 
     hub = Hub()
     info = hub.interfaces()
@@ -375,7 +397,7 @@ def main():
 
     split = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
     hw = HwManager(hub.log, enabled=not args.no_serial, skip=split(args.serial_skip), only=split(args.serial_only), demo=args.demo_device,
-                   demo_gps=args.demo_gps)
+                   demo_gps=args.demo_gps, record=args.record, replay=args.replay)
     hw.start()
 
     threading.Thread(target=wifi_loop, args=(hub,), daemon=True, name="wifi-scan").start()
@@ -392,6 +414,8 @@ def main():
     print("  Wi-Fi: %s" % (hub._iface_names.get(hub.config["wifi_iface"]) or info["wifi"]["error"] or "off"))
     print("  BLE:   %s" % (hub.config["ble_adapter"] or info["ble"]["error"] or "off"))
     print("  USB:   %s" % ("off" if args.no_serial else "watching serial ports" if hw.enabled else "pyserial not installed"))
+    if args.record:
+        print("  Recording USB devices to %s (positions included, if a board sends them)" % args.record)
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("  Warning: listening on %s exposes nearby device data to your network." % args.host)
     print("Press Ctrl+C to stop.")

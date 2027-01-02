@@ -122,3 +122,13 @@ test('one bad panel or device does not hide the others', async () => {
   assert.deepEqual(JSON.parse(JSON.stringify(panels)), [['imu', 'env', '__missing', '__console'], ['env', '__missing', '__console'], [], ['env', '__missing', '__console']]);
   assert.equal(errors.length, 2);
 });
+
+test('a recording says what it is doing and its button fits', async () => {
+  const device = (id, state, replay) => ({ id, key: id, port: id, state, replay, rate: 1, bytes: 1, protocols: [], candidates: ['b'], native_usb: true, hello: null, sensors: [] });
+  const { page } = load({ now: 1, seq: 1, ignored: [], events: [],
+    devices: [device('a', 'live', true), device('b', 'ended', true), device('c', 'released', true), device('d', 'live', false), device('e', 'released', false)] });
+  await new Promise(done => setTimeout(done, 20));
+  const shown = page.querySelector('#hwDevs').children.map(d => [d.querySelector('.hwstats').innerHTML.match(/State<\/dt><dd>([^<]*)/)[1], d.querySelector('.hw-rel').textContent, d.querySelector('.hwmsg').hidden]);
+  assert.deepEqual(JSON.parse(JSON.stringify(shown)), [['Playing recording', 'Stop', true], ['Recording ended', 'Play again', true], ['Stopped', 'Play again', true],
+    ['Receiving', 'Release port', true], ['Released', 'Attach', false]]);
+});

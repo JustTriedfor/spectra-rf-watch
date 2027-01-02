@@ -343,7 +343,7 @@ function ensureDev(d){
     D.console=makePanel(D,'__console',CONSOLE,'Serial console');
     el.querySelector('.hw-board').onchange=e=>{const v=e.target.value;if(v)BOARD_PICK[D.key]=v;else delete BOARD_PICK[D.key];save('spectra.boards',BOARD_PICK);render(D)};
     el.querySelector('.hw-baud').onchange=e=>cmd({id:D.id,action:'baud',baud:+e.target.value});
-    el.querySelector('.hw-rel').onclick=()=>cmd({id:D.id,action:D.pub.state==='released'?'attach':'release'});
+    el.querySelector('.hw-rel').onclick=()=>cmd({id:D.id,action:['released','ended'].includes(D.pub.state)?'attach':'release'});
     HW.devs.set(d.id,D);
   }
   D.pub=d;return D;
@@ -352,7 +352,7 @@ async function cmd(body){
   try{const r=await fetch('api/hw',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
     const D=HW.devs.get(body.id);if(D){D.pub=j;render(D)}}catch(e){SP.log('hw','tg-r',`device command failed: ${esc(e.message)}`)}
 }
-const STATE_TXT={live:['ok','Receiving'],listening:['wait','Listening'],silent:['wait','Connected, no data'],opening:['wait','Opening'],baud:['wait','Finding baud rate'],busy:['err','In use by another program'],error:['err','Error'],released:['off','Released']};
+const STATE_TXT={live:['ok','Receiving'],listening:['wait','Listening'],silent:['wait','Connected, no data'],opening:['wait','Opening'],baud:['wait','Finding baud rate'],busy:['err','In use by another program'],error:['err','Error'],released:['off','Released'],ended:['off','Recording ended']};
 function render(D){
   const d=D.pub,{b,how}=boardFor(d),el=D.el,now=Date.now()/1000-HW.skew;
   const name=(d.hello&&d.hello.name)||b.name;
@@ -360,7 +360,7 @@ function render(D){
   el.querySelector('.hwname').title=how==='guess'?'Best guess from the USB ID and the data it sends. Pick the board to confirm.':'';
   {let tx=el.querySelector('.hwtx');const rx=d.hello&&d.hello.tx===false;if(rx&&!tx){tx=document.createElement('span');tx.className='hwtx';tx.textContent='Receive only';tx.title='This firmware has no transmit code: the LoRa radio is asleep and its amplifier is powered off. Safe without a LoRa antenna.';el.querySelector('.hwname').after(tx)}else if(!rx&&tx)tx.remove()}
   el.querySelector('.hwsub').textContent=[d.port,d.usb?d.usb.bridge:d.description,d.vid?`${d.vid}:${d.pid}`:'',b.mcu,b.radio].filter(Boolean).join(' · ');
-  const [lc,st]=STATE_TXT[d.state]||['wait',d.state];el.querySelector('.led').className='led '+(lc==='ok'?'':lc);
+  const [lc,st]=d.replay&&d.state==='released'?['off','Stopped']:d.replay&&d.state==='live'?['ok','Playing recording']:STATE_TXT[d.state]||['wait',d.state];el.querySelector('.led').className='led '+(lc==='ok'?'':lc);
   el.querySelector('.hwstats').innerHTML=[['State',st],['Lines/s',d.rate],['Data',d.bytes>1e6?(d.bytes/1e6).toFixed(1)+' MB':(d.bytes/1e3).toFixed(1)+' kB'],['Formats',d.protocols.map(p=>p.name.replace(/ \(.*\)/,'')).join(', ')||'—']]
     .map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(String(v))}</dd></div>`).join('');
   const sel=el.querySelector('.hw-board'),opts=d.candidates.filter(id=>HW.boards[id]);
@@ -371,7 +371,8 @@ function render(D){
   const bw=el.querySelector('.hw-baudw'),bs=el.querySelector('.hw-baud');bw.hidden=d.native_usb;
   if(!d.native_usb){const bh=[4800,9600,19200,38400,57600,115200,230400,460800,921600].map(x=>`<option${x===d.baud?' selected':''}>${x}</option>`).join('');if(bs.dataset.h!==bh){bs.innerHTML=bh;bs.dataset.h=bh}}
   const rel=el.querySelector('.hw-rel');rel.textContent=d.state==='released'?'Attach':'Release port';rel.title=d.state==='released'?'Start listening to this port again':'Let another program (Arduino IDE, esptool, Meshtastic) use this port';
-  const msg=d.state==='released'?'Port released. Flash firmware or open it elsewhere, then press Attach.':d.state==='busy'?'Another program has this port open. Close it (serial monitor, flasher) and Spectra will pick it up.':d.state==='error'?esc(d.error||''):d.state==='silent'?`Connected but nothing received yet${d.native_usb?'':` at ${d.baud} baud`}. The firmware may not print anything over USB.`:'';
+  if(d.replay){const off=d.state==='released'||d.state==='ended';rel.textContent=off?'Play again':'Stop';rel.title=off?'Play the recording from the start':'Stop playing this recording'}
+  const msg=d.replay?esc(d.error||''):d.state==='released'?'Port released. Flash firmware or open it elsewhere, then press Attach.':d.state==='busy'?'Another program has this port open. Close it (serial monitor, flasher) and Spectra will pick it up.':d.state==='error'?esc(d.error||''):d.state==='silent'?`Connected but nothing received yet${d.native_usb?'':` at ${d.baud} baud`}. The firmware may not print anything over USB.`:'';
   el.querySelector('.hwmsg').innerHTML=msg;el.querySelector('.hwmsg').hidden=!msg;
   // sensor panels
   const want_=new Map();
