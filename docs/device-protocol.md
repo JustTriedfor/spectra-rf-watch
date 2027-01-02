@@ -153,8 +153,8 @@ This adds a virtual board that prints made-up GNSS, IMU, LoRa, environment, air-
 1. Put ESP-SDR on the board with its [browser installer](https://espargos.net/espsdr/app/flash.html). This replaces the firmware that is on it. An ESP32-S3 can only send spectra over its built-in USB, as on the Heltec V4. Boards with a separate USB chip, such as the Heltec V3, will not work.
 2. Start Spectra with the port: `server\.venv\Scripts\python server\spectra_server.py --esp-sdr COM5`
 
-- The levels are dBFS, decibels below the largest signal the chip can measure. They are not dBm. The chip also changes its gain by itself, so compare levels within one sweep rather than over time.
-- Each sweep joins three views of 40 ms each and shows the strongest level in each view. The chip analyses only part of what it receives, so it can miss short transmissions.
+- The levels are dBFS, decibels below the largest signal the chip can measure. They are not dBm.
+- Each sweep joins three views, 40 ms each, and shows the strongest level in each bin. The chip sets its own gain for every view, so levels can jump where two views meet (near 2430 and 2450 MHz) and from one sweep to the next. Very strong signals can overload it and show up at wrong frequencies. The chip analyses only part of what it receives, so it can miss short transmissions.
 - Spectra never writes to other boards, but ESP-SDR only answers questions. That is why you have to name its port.
 - The driver follows ESP-SDR's published serial protocol. **So far it has only been tested against a simulated board.**
 

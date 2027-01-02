@@ -1,5 +1,6 @@
-"""A pretend ESP-SDR board, written from the protocol description in the ESP-SDR project
-(docs/protocol.md and docs/spectrum.md). Used by the tests, and to try the panel without a board."""
+"""A pretend ESP-SDR board, as strict as the real firmware: it follows the command rules in the
+ESP-SDR source (burst_commands.h and the ESP32-S3 receiver), not only its documentation.
+Used by the tests, and to try the panel without a board."""
 import json
 import math
 import random
@@ -30,7 +31,9 @@ class FakeBoard:
         self.out, self.partial, self.commands = bytearray(), b"", []
         self.mhz, self.closed = 2442, False
         self.info = info or {"continuous": True, "transports": ["USB"],
-                             "profiles": [[80000000, 0, 256, 4, 8, 1], [80000000, 0, 512, 2, 8, 1], [16000000, 6, 512, 1, 8, 1]]}
+                             "profiles": [[80000000, 0, 256, 24, 10, 1], [80000000, 0, 512, 12, 10, 1], [16000000, 6, 512, 2, 10, 1]]}
+        self.endless = False  # a spectrum goes on until the host sends something
+        self.running = False
         self.damage = None  # a function that may change the bytes of one spectrum
 
     def read(self, size):
@@ -44,6 +47,10 @@ class FakeBoard:
         self.closed = True
 
     def write(self, data):
+        if self.running:  # anything sent now only means stop, up to the end of its line
+            self.running = False
+            self.say("SPECEND 0 0 24 24 9 0 1000 3 0 0 60 1")
+            data = data.partition(b"\n")[2]
         *lines, self.partial = (self.partial + data).split(b"\n")
         for line in lines:
             if line:
@@ -55,8 +62,11 @@ class FakeBoard:
 
     def answer(self, line):
         word, *args = line.split()
-        if word == "SYNC":
-            self.say(line)
+        numbers = all(a.isascii() and a.isdigit() for a in args)
+        if not numbers or len(args) not in {"SYNC": (1,), "BANDWIDTH": (1,), "FREQ": (1,), "SPEC": (6, 7)}.get(word, (0,)):
+            self.say("ERR command")
+        elif word == "SYNC":
+            self.say("SYNC %d" % int(args[0]))
         elif word == "INFO":
             self.say(self.name + " 6 burst 16380")
         elif word == "CAPS":
@@ -73,7 +83,7 @@ class FakeBoard:
         elif word == "SPEC":
             self.spectrum(*map(int, args))
         else:
-            self.say("ERR unknown")
+            self.say("ERR command")
 
     def spectrum(self, ms, _stride, units, detector, code, bins, stats=0):
         rate = next(p[0] for p in self.info["profiles"] if p[1] == code and p[2] == bins)
@@ -93,4 +103,7 @@ class FakeBoard:
             frame = struct.pack("<4s4HIIIIHHI", b"SPS1", 300, 700, 40, 3, 90000, 60000, 0, 0, 10, 0, 6000)
             body += frame + zlib.crc32(frame).to_bytes(4, "little")
         self.out += self.damage(body) if self.damage else body
-        self.say("SPECEND 0 0 24 24 %d 0 1000 3 0 0 60 0" % (ms * 1000))
+        if self.endless:
+            self.running = True
+        else:
+            self.say("SPECEND 0 0 24 24 %d 0 1000 3 0 0 60 0" % (ms * 1000))

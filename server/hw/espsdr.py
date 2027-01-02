@@ -1,7 +1,7 @@
 """Talks to an ESP32 running ESP-SDR, and turns its spectra into 2.4 GHz sweeps.
 
 ESP-SDR (https://github.com/ESPARGOS/esp-sdr) makes the Wi-Fi radio of an ESP32 a
-receive-only radio scanner. This is a separate client for its documented serial
+radio scanner. This is a separate client for its documented serial
 protocol; none of its code is used here.
 
 The board measures about 50 MHz at a time, so three views are joined into one sweep
@@ -36,6 +36,7 @@ class EspSdr:
         self.port, self.stopped = port, stopped
         self.buf = bytearray()
         self.name = None
+        self.measuring = False
         self.profile = None
 
     def _more(self, deadline):
@@ -65,10 +66,10 @@ class EspSdr:
     def connect(self, timeout=6):
         """Get in step with the board, which may be starting up or still sending a spectrum."""
         end = time.monotonic() + timeout
-        nonce = 0
+        nonce = time.time_ns()
         while True:
             nonce += 1
-            want = b"SYNC spectra%d" % nonce
+            want = b"SYNC %d" % nonce  # the firmware takes numbers only
             self.port.write(b"\n" + want + b"\n")
             again = time.monotonic() + 1
             while want not in self.buf and time.monotonic() < again:
@@ -80,7 +81,9 @@ class EspSdr:
                 break
             if time.monotonic() > end:
                 raise ProtocolError("no ESP-SDR firmware answers on this port")
-        self.name = self.command("INFO").split()[0]
+        self.name = self.command("INFO").partition(" ")[0]
+        if not self.name:
+            raise ProtocolError("unexpected answer to INFO")
         if "SPECCAPS" not in self.command("CAPS").split():
             raise ProtocolError("this ESP-SDR firmware is too old: it cannot send spectra")
         info = self.command("SPECINFO?")
@@ -97,6 +100,7 @@ class EspSdr:
         """The strongest level seen in each bin while listening around mhz: a list of 0.5 dB codes."""
         self.command("FREQ %d" % mhz)
         rate, code, bins, stride, units = self.profile[:5]
+        self.measuring = True
         start = self.command("SPEC %d %d %d 1 %d %d" % (ms, stride, units, code, bins)).split()
         if start[:3] != ["SPEC", str(bins), str(rate)]:
             raise ProtocolError("unexpected answer: %s" % " ".join(start)[:80])
@@ -118,6 +122,7 @@ class EspSdr:
             elif head == b"SPECEND":
                 if b"\n" in self.buf:
                     report = self._line(end).split()
+                    self.measuring = False
                     if report[1:2] != ["0"]:
                         raise ProtocolError("the board stopped measuring: %s" % " ".join(report)[:80])
                     if best is None:
@@ -134,9 +139,16 @@ class EspSdr:
         return join({mhz: self.spectrum(mhz) for mhz in CENTRES})
 
     def release(self):
+        """Give the board back. While it measures, whatever is sent only means "stop"."""
         try:
+            if self.measuring:
+                self.port.write(b"\n")
+                end = time.monotonic() + 1
+                while b"SPECEND" not in self.buf and time.monotonic() < end:
+                    self.buf += self.port.read(4096)
+                self.measuring = False
             self.port.write(b"RELEASE\n")
-        except Exception:
+        except Exception:  # the port may be gone already
             pass
 
 

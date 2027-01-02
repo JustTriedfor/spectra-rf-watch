@@ -23,7 +23,7 @@ def tone(mhz, db=-20):
 
 def connected(board):
     radio = EspSdr(board)
-    radio.connect()
+    radio.connect(timeout=1)
     return radio
 
 
@@ -68,6 +68,29 @@ class Driver(unittest.TestCase):
         lost.damage = lambda body: b""
         with self.assertRaisesRegex(ProtocolError, "no spectrum"):
             connected(lost).sweep()
+
+    def test_an_empty_answer_is_an_error_not_a_crash(self):
+        board = FakeBoard(name="")
+        board.say = lambda text: board.out.extend(text.strip().removeprefix("6 burst 16380").encode() + b"\n")
+        with self.assertRaises(ProtocolError):
+            connected(board)
+
+    def test_stopping_in_the_middle_of_a_spectrum_gives_the_board_back(self):
+        board, stop = FakeBoard(), []
+        radio = EspSdr(board, lambda: bool(stop))
+        radio.connect()
+        board.endless = True
+        read = board.read
+
+        def read_and_stop(size):
+            stop.append(1)
+            return read(size)
+        board.read = read_and_stop
+        with self.assertRaises(ProtocolError):
+            radio.spectrum(2440)
+        radio.release()
+        self.assertFalse(board.running)
+        self.assertEqual(board.commands[-1], "RELEASE")
 
     def test_it_only_sends_receive_commands(self):
         board = FakeBoard()
