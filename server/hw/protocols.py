@@ -461,7 +461,10 @@ class JsonLines:
             s.values.update(f=f0, step=step, n=len(vals), peak=_peak(vals),
                             lo=min(s.values.get("lo", f0), f0), hi=max(s.values.get("hi", 0), f0 + step * len(vals)))
             dev.touch(s)
-            dev.emit(s, "sweep", {"f": f0, "step": step, "v": vals}, rate_limit=0)
+            data = {"f": f0, "step": step, "v": vals}
+            if isinstance(body.get("unit"), str):
+                data["unit"] = body["unit"][:12]
+            dev.emit(s, "sweep", data, rate_limit=0)
             return
         if stype == "lora_rx" and ("data" in body or "len" in body):
             packet(dev, body.get("rssi"), body.get("snr"), body.get("data"), body.get("len"), self.id, sid)

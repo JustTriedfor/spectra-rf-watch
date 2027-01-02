@@ -29,6 +29,7 @@ except Exception as e:  # pragma: no cover
     IMPORT_ERROR = str(e)
 
 from . import presets
+from .espsdr import EspSdr, ProtocolError, sweep_line
 from .protocols import PROTOCOL_NAMES, Sensor, make_parsers, meshtastic_binary
 from .recording import Recorder, entries, read_header
 
@@ -257,11 +258,12 @@ class Device:
 
 class HwManager:
     def __init__(self, log, enabled=True, skip=(), only=(), demo=False, demo_gps=False,
-                 record=None, replay=()):
+                 record=None, replay=(), esp_sdr=()):
         self.demo = demo
         self.demo_gps = demo_gps
         self.record = record  # folder for recordings, or None
         self.replay = replay  # recordings to play back
+        self.esp_sdr = {s.upper() for s in esp_sdr}  # ports with an ESP-SDR board
         self.lock = threading.RLock()
         self._log = log
         self.enabled = enabled and HAVE_SERIAL
@@ -333,7 +335,7 @@ class HwManager:
                     continue
                 present.add(p.device)
                 if p.device not in self.devices:
-                    d = Device(self, p)
+                    d = (EspSdrDevice if name in self.esp_sdr else Device)(self, p)
                     self.devices[p.device] = d
                     new.append(d)
             gone = [d for k, d in self.devices.items() if k not in present and not d.virtual]
@@ -406,6 +408,40 @@ class HwManager:
             raise ValueError("unknown action")
         with self.lock:
             return d.public(time.time())
+
+
+# ---------------------------------------------------------------- ESP-SDR
+class EspSdrDevice(Device):
+    """A board running ESP-SDR. It only answers questions, so this is the one kind of
+    device Spectra writes to, and only on ports named with --esp-sdr."""
+
+    def __init__(self, mgr, p):
+        super().__init__(mgr, p)
+        self.native = True  # the firmware has one fixed speed
+        self.baud = 2000000
+
+    def _send(self, text):
+        chunk = text.encode() + b"\n"
+        if self.recorder:
+            self.recorder.data(chunk)
+        self._feed(chunk, time.time())
+
+    def _read_loop(self):
+        self.buf = b""
+        if self.recorder:
+            self.recorder.opened(self.baud)
+        radio = EspSdr(self.ser, self.stop_evt.is_set)
+        try:
+            radio.connect()
+            self._send(json.dumps({"spectra": 1, "name": "ESP-SDR (%s)" % radio.name, "fw": "esp-sdr", "off": ["gps", "lora_rx", "power", "swr"]}))
+            while not self.stop_evt.is_set():
+                self._send(sweep_line(radio.sweep()))
+        except (ProtocolError, serial.SerialException, OSError) as e:
+            if not self.stop_evt.is_set():
+                with self.mgr.lock:
+                    self.state, self.error = "error", "ESP-SDR: %s" % str(e)[:140]
+        finally:
+            radio.release()
 
 
 # ---------------------------------------------------------------- recordings

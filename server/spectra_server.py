@@ -374,6 +374,7 @@ def main():
     ap.add_argument("--no-serial", action="store_true", help="do not look for USB serial devices")
     ap.add_argument("--serial-skip", default="", help="comma-separated ports to leave alone, e.g. COM5,COM7")
     ap.add_argument("--serial-only", default="", help="comma-separated ports to use, ignoring all others")
+    ap.add_argument("--esp-sdr", default="", metavar="PORTS", help="comma-separated ports with an ESP32 running ESP-SDR, for a real 2.4 GHz spectrum")
     ap.add_argument("--demo-device", action="store_true", help="add a virtual board that shows every panel preset")
     ap.add_argument("--demo-gps", action="store_true", help="add a virtual Heltec V4 running gps-lab")
     ap.add_argument("--record", metavar="FOLDER", help="save what each USB device sends to a file in this folder")
@@ -400,7 +401,7 @@ def main():
 
     split = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
     hw = HwManager(hub.log, enabled=not args.no_serial, skip=split(args.serial_skip), only=split(args.serial_only), demo=args.demo_device,
-                   demo_gps=args.demo_gps, record=args.record, replay=args.replay)
+                   demo_gps=args.demo_gps, record=args.record, replay=args.replay, esp_sdr=split(args.esp_sdr))
     hw.start()
 
     threading.Thread(target=wifi_loop, args=(hub,), daemon=True, name="wifi-scan").start()

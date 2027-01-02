@@ -47,6 +47,7 @@ const BAND_PLANS=[
  {n:'EU433',lo:433.05,hi:434.79},{n:'CN470',lo:470,hi:510},{n:'EU868',lo:863,hi:870},{n:'IN865',lo:865,hi:867},
  {n:'GSM-900 up',lo:880,hi:915,cell:1},{n:'US915',lo:902,hi:928},{n:'AU915',lo:915,hi:928},{n:'AS923',lo:920,hi:925},
  {n:'KR920',lo:920.9,hi:923.3},{n:'GSM-900 down',lo:925,hi:960,cell:1},{n:'ISM 2.4',lo:2400,hi:2483.5},
+ {n:'Wi-Fi 1',lo:2401,hi:2423},{n:'Wi-Fi 6',lo:2426,hi:2448},{n:'Wi-Fi 11',lo:2451,hi:2473},
 ];
 const SYS_COL={GPS:COL.fg,GLONASS:COL.ble,Galileo:COL.ok,BeiDou:COL.warn,QZSS:COL.mid,NavIC:COL.dim,Multi:COL.mid};
 
@@ -70,7 +71,7 @@ PANELS.rf_sweep={span:6,title:s=>s.label||'RF sweep',
   for(const c of [p.spec,p.wf]){c.addEventListener('pointermove',hov);c.addEventListener('pointerleave',()=>{p.hover=null})}
  },
  event(p,ev){
-  if(ev.kind!=='sweep')return;const {f,step,v}=ev.data;
+  if(ev.kind!=='sweep')return;const {f,step,v}=ev.data;p.unit=ev.data.unit||'dBm';
   const start=p.mode==='start'?f:f-(v.length-1)/2*step;
   const prev=p.segs.get(f);p.segs.set(f,{f,start,step,v,t:ev.t});ring(p.times,ev.t,60);
   if(!prev||prev.v.length!==v.length||prev.step!==step)p.grid=null;
@@ -80,7 +81,7 @@ PANELS.rf_sweep={span:6,title:s=>s.label||'RF sweep',
     // a burst: a channel that is normally quiet (average near the floor) jumps well above it.
     // Always-on carriers such as a cell tower keep a high average and are not flagged.
     if(a>-199&&a<fl+6&&v[i]-fl>15&&ev.t-p.lastAct>2){p.lastAct=ev.t;const fq=g.lo+(k+.5)*g.step;p.acts.unshift({t:ev.t,f:fq,v:v[i],d:v[i]-fl});p.acts.length=Math.min(p.acts.length,5);
-      if(ev.t-(p.lastLog||0)>10){p.lastLog=ev.t;SP.log('hw','tg-a',`burst   ${esc(ev.dev)} ${fq.toFixed(2)} MHz ${Math.round(v[i])} dBm (+${Math.round(v[i]-fl)} dB over floor)`)}}
+      if(ev.t-(p.lastLog||0)>10){p.lastLog=ev.t;SP.log('hw','tg-a',`burst   ${esc(ev.dev)} ${fq.toFixed(2)} MHz ${Math.round(v[i])} ${esc(p.unit)} (+${Math.round(v[i]-fl)} dB over floor)`)}}
     g.cur[k]=v[i];g.seen[k]=ev.t;g.avg[k]=a<-199?v[i]:a*.85+v[i]*.15;g.max[k]=Math.max(g.max[k],v[i])}
  },
  grid(p){
@@ -129,9 +130,9 @@ PANELS.rf_sweep={span:6,title:s=>s.label||'RF sweep',
   // readouts
   const q=s=>p.body.querySelector(s);const rate=p.times.filter(t=>now-t<5).length/5;
   q('.r-span').textContent=`${lo.toFixed(1)}–${hi.toFixed(1)} MHz`;q('.r-step').textContent=`${(g.step*1000).toFixed(0)} kHz`;q('.r-rate').textContent=rate.toFixed(1);
-  q('.r-floor').textContent=`${fl.toFixed(0)} dBm`;q('.r-peak').textContent=pk>-199?`${(lo+(pki+.5)*g.step).toFixed(2)} MHz ${pk.toFixed(0)} dBm`:'—';
-  if(p.hover!=null){const k=clamp(Math.floor((p.hover-lo)/g.step),0,g.n-1);q('.r-cur').textContent=`${p.hover.toFixed(2)} MHz ${g.cur[k]>-199?g.cur[k].toFixed(0):'—'} dBm`}else q('.r-cur').textContent='—';
-  q('.sw-act').innerHTML=p.acts.length?p.acts.map(a=>`<div><span class="c-dim">${hhmmss(a.t)}</span> burst <b>${a.f.toFixed(2)} MHz</b> ${a.v.toFixed(0)} dBm <span class="c-warn">+${a.d.toFixed(0)} dB over floor</span></div>`).join(''):'<div class="c-dim">No bursts on quiet channels yet. Always-on carriers are ignored.</div>';
+  q('.r-floor').textContent=`${fl.toFixed(0)} ${p.unit||'dBm'}`;q('.r-peak').textContent=pk>-199?`${(lo+(pki+.5)*g.step).toFixed(2)} MHz ${pk.toFixed(0)} ${p.unit||'dBm'}`:'—';
+  if(p.hover!=null){const k=clamp(Math.floor((p.hover-lo)/g.step),0,g.n-1);q('.r-cur').textContent=`${p.hover.toFixed(2)} MHz ${g.cur[k]>-199?g.cur[k].toFixed(0):'—'} ${p.unit||'dBm'}`}else q('.r-cur').textContent='—';
+  q('.sw-act').innerHTML=p.acts.length?p.acts.map(a=>`<div><span class="c-dim">${hhmmss(a.t)}</span> burst <b>${a.f.toFixed(2)} MHz</b> ${a.v.toFixed(0)} ${esc(p.unit||'dBm')} <span class="c-warn">+${a.d.toFixed(0)} dB over floor</span></div>`).join(''):'<div class="c-dim">No bursts on quiet channels yet. Always-on carriers are ignored.</div>';
  }};
 
 /* GNSS: sky plot, signal bars, fix and track */
