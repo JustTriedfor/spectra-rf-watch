@@ -47,6 +47,7 @@ Server options:
 | `--serial-only COM12` | Use only these ports |
 | `--demo-device` | Add a virtual board that shows every device panel |
 | `--demo-gps` | Add a virtual Heltec V4 running gps-lab: a walk around a loop with trip, home and accuracy data |
+| `--esp-sdr COM5` | This port has an ESP32 running ESP-SDR: show a [measured 2.4 GHz spectrum](docs/device-protocol.md#a-real-24-ghz-spectrum-with-esp-sdr) |
 | `--record captures` | Save what each USB board sends to a file in this folder ([how it works](docs/device-protocol.md#recording-a-board-and-playing-it-back)) |
 | `--replay FILE` | Play a recording back as if its board were connected |
 
@@ -61,7 +62,7 @@ Windows only returns Wi-Fi scan results to apps that have location access. If th
 | Wi-Fi radar, contacts, security | Real. Read from the Windows WLAN API (or `nmcli` on Linux): BSSID, SSID, signal, channel, security from the RSN information element, and 802.11 standard. |
 | Bluetooth LE radar | Real adverts via [bleak](https://github.com/hbldh/bleak). Device type, vendor and trackers (Find My, Tile, SmartTag, Chipolo, Google Find My Device) come from the advert contents. |
 | Radar position | Distance comes from signal strength. **Bearing is not measured**: one antenna cannot tell direction, so each device gets a fixed angle from its address. |
-| Spectrum and waterfall | **Estimated** from scan results. There is no SDR, so this is not a real power measurement. |
+| Spectrum and waterfall | **Estimated** from scan results. There is no SDR, so this is not a real power measurement. For a measured one, add an ESP32 board with `--esp-sdr`. |
 | Channel load | **Estimated** from how many access points sit on each channel and how loud they are. |
 | Frame inspector | Real bytes: Wi-Fi beacon information elements, or the BLE advert rebuilt from its parsed fields. |
 | Clients, probe requests, deauth frames | **Not available.** Seeing these needs a Wi-Fi adapter in monitor mode, which Windows does not offer. |
@@ -170,6 +171,7 @@ spectra-rf-watch/
 │   │   ├── manager.py       USB serial discovery and readers
 │   │   ├── protocols.py     Format parsers (NMEA, sweeps, LoRa logs, JSON...)
 │   │   ├── recording.py     Recordings of what a board sent
+│   │   ├── espsdr.py        Driver for boards running ESP-SDR
 │   │   └── presets.py       Board and USB chip presets
 │   └── requirements.txt
 ├── firmware/

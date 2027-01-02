@@ -5,7 +5,7 @@ Spectra listens to every USB serial device it finds and works out what each one 
 How it works:
 
 1. **Find the port.** Every 2 seconds the sensor lists serial ports. The USB ID (VID:PID) names the serial chip, and the board presets in `server/hw/presets.py` list the boards that use it.
-2. **Listen.** The port is opened with DTR and RTS held low, so ESP32 and Arduino boards are not reset. Spectra never writes to the port. On USB-UART bridges it tries other baud rates if the text comes out garbled.
+2. **Listen.** The port is opened with DTR and RTS held low, so ESP32 and Arduino boards are not reset. Spectra never writes to the port, except to an [ESP-SDR board](#a-real-24-ghz-spectrum-with-esp-sdr) that you name. On USB-UART bridges it tries other baud rates if the text comes out garbled.
 3. **Recognise the data.** Each line goes through the protocol parsers in `server/hw/protocols.py`. Whatever matches becomes a sensor, and each sensor type has a panel preset in `assets/js/hw.js`.
 4. **Show what is missing.** If the board preset says the hardware has something (a GNSS connector, a battery) that the firmware is not printing, a "Not reported yet" panel says what to print.
 
@@ -145,6 +145,18 @@ server\.venv\Scripts\python server\spectra_server.py --demo-device
 ```
 
 This adds a virtual board that prints made-up GNSS, IMU, LoRa, environment, air-quality and battery lines through the same parsers.
+
+## A real 2.4 GHz spectrum with ESP-SDR
+
+[ESP-SDR](https://github.com/ESPARGOS/esp-sdr) is a separate open-source firmware that turns the Wi-Fi radio of an ESP32 into a radio receiver. With a board running it, Spectra shows a measured spectrum of 2400 to 2484 MHz: Wi-Fi, Bluetooth, Zigbee, microwave ovens and anything else on that band.
+
+1. Put ESP-SDR on the board with its [browser installer](https://espargos.net/espsdr/app/flash.html). This replaces the firmware that is on it. An ESP32-S3 can only send spectra over its built-in USB, as on the Heltec V4. Boards with a separate USB chip, such as the Heltec V3, will not work.
+2. Start Spectra with the port: `server\.venv\Scripts\python server\spectra_server.py --esp-sdr COM5`
+
+- The levels are dBFS, decibels below the largest signal the chip can measure. They are not dBm. The chip also changes its gain by itself, so compare levels within one sweep rather than over time.
+- Each sweep joins three views of 40 ms each and shows the strongest level in each view. The chip analyses only part of what it receives, so it can miss short transmissions.
+- Spectra never writes to other boards, but ESP-SDR only answers questions. That is why you have to name its port.
+- The driver follows ESP-SDR's published serial protocol. **So far it has only been tested against a simulated board.**
 
 ## Recording a board and playing it back
 
