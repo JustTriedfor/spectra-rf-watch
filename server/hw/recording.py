@@ -20,6 +20,7 @@ import time
 
 VERSION = 1
 MAX_BYTES = 100 * 1000 * 1000  # stop here, so that a forgotten recording cannot fill the disk
+MAX_LINE = 65536  # no line we write is longer: a port delivers at most 4096 bytes at a time
 
 
 class Recorder:
@@ -74,11 +75,15 @@ class Recorder:
         self.log("hw", "%s  %s" % (self.device.port, why))
 
     def _open(self):
-        if self.path is not None:
+        if self.path is not None and os.path.exists(self.path):
             self._file = open(self.path, "a", encoding="utf-8", newline="\n")
             return
         d = self.device
-        name = re.sub(r"[^A-Za-z0-9]+", "-", os.path.basename(d.port)).strip("-") or "device"
+
+        def clean(text):  # macOS puts the serial number in the port name
+            return text.replace(d.serial_number, "") if text and d.serial_number else text
+
+        name = re.sub(r"[^A-Za-z0-9]+", "-", os.path.basename(clean(d.port))).strip("-") or "device"
         base = os.path.join(self.folder, "%s-%s" % (name, time.strftime("%Y%m%d-%H%M%S")))
         n = 1
         while self._file is None:
@@ -89,8 +94,8 @@ class Recorder:
                 n += 1
         self.path, self._start = path, time.monotonic()
         self._write({"spectra_recording": VERSION, "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                     "port": d.port, "vid": d.vid, "pid": d.pid, "description": d.description,
-                     "manufacturer": d.manufacturer, "product": d.product})
+                     "port": clean(d.port), "vid": d.vid, "pid": d.pid, "description": clean(d.description),
+                     "manufacturer": clean(d.manufacturer), "product": clean(d.product)})
         self.log("hw", "%s  recording to %s" % (d.port, path))
 
     def _write(self, obj):
@@ -103,7 +108,7 @@ def read_header(path):
     """The first line of a recording. Raises ValueError if the file is not one."""
     try:
         with open(path, encoding="utf-8") as f:
-            head = json.loads(f.readline(65536))
+            head = json.loads(f.readline(MAX_LINE))
     except (ValueError, RecursionError):
         head = None
     if not isinstance(head, dict) or "spectra_recording" not in head:
@@ -122,8 +127,12 @@ def entries(path):
     """Yield (seconds, kind, value) for each line after the first: ("baud", speed) or
     ("data", bytes). Damaged lines, such as a last line cut short, are left out."""
     with open(path, encoding="utf-8", errors="replace") as f:
-        f.readline()
-        for line in f:
+        f.readline(MAX_LINE)
+        whole = True
+        while line := f.readline(MAX_LINE):
+            start, whole = whole, line.endswith("\n")
+            if not start or len(line) >= MAX_LINE:
+                continue  # part of a line that is too long
             try:
                 e = json.loads(line)
                 t = float(e["t"])

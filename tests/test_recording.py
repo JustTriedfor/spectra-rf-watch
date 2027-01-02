@@ -119,6 +119,12 @@ class Recording(unittest.TestCase):
         d.stop()
         with open(d.recorder.path, encoding="utf-8") as f:
             self.assertNotIn("SECRET", f.read())
+        d = self.board(self.manager(record=self.folder), "/dev/cu.usbmodemSECRET-1231")  # as macOS names ports
+        self.listen(d, CHUNKS)
+        d.stop()
+        self.assertNotIn("SECRET", d.recorder.path)
+        with open(d.recorder.path, encoding="utf-8") as f:
+            self.assertNotIn("SECRET", f.read())
 
     def test_a_silent_board_makes_no_file(self):
         d = self.board(self.manager(record=self.folder))
@@ -196,6 +202,28 @@ class Recording(unittest.TestCase):
         self.assertEqual([x["text"] for x in self.seen(mgr, d)["lines"]], ["temp=1", "temp=2"])
         self.assertEqual((d.vid, d.pid, d.description), (None, None, "Recording"))
 
+    def test_a_huge_line_is_skipped(self):
+        path = self.write({"spectra_recording": 1}, {"t": 0, "d": "temp=1\n" * 20000}, {"t": 0, "d": "temp=2\n"})
+        mgr, d = self.play(path)
+        self.assertEqual([x["text"] for x in self.seen(mgr, d)["lines"]], ["temp=2"])
+
+    def test_the_largest_piece_a_port_can_deliver_fits(self):
+        for chunk in (b"\x00" * 4096, b"\xff" * 4096, "é".encode() * 2048):
+            d = self.board(self.manager(record=self.folder))
+            d.recorder.data(chunk)
+            d.stop()
+            self.assertEqual([v for _, _, v in entries(d.recorder.path)], [chunk])
+
+    def test_a_deleted_recording_starts_again_as_a_whole_file(self):
+        d = self.board(self.manager(record=self.folder))
+        d.recorder.data(b"temp=1\n")
+        d.stop()
+        os.remove(d.recorder.path)
+        d.recorder.data(b"temp=2\n")
+        d.stop()
+        read_header(d.recorder.path)
+        self.assertEqual([v for _, _, v in entries(d.recorder.path)], [b"temp=2\n"])
+
     def test_other_files_are_refused(self):
         for first in ("", "hello", "[]", "{}", '{"spectra_recording": 2}', "[" * 100000):
             with self.assertRaises(ValueError):
@@ -240,7 +268,7 @@ class ServedFiles(unittest.TestCase):
     def test_recordings_and_source_are_not_served(self):
         for path in ("/captures/", "/captures/a.jsonl", "/README.md", "/tests/", "/server/spectra_server.py",
                      "/%73erver/spectra_server.py", "/assets/../server/spectra_server.py", "//server/spectra_server.py",
-                     "/.git/config", "/%2egit/config", "/assets/%2e%2e/README.md"):
+                     "/.git/config", "/%2egit/config", "/assets/%2e%2e/README.md", "/nul", "/assets/nul"):
             for method in ("GET", "HEAD"):
                 self.assertEqual(self.status(path, method), 404, path)
 

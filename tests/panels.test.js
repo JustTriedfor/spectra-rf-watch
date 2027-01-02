@@ -28,15 +28,15 @@ const COL = new Proxy({}, { get: (_, k) => String(k) });
 
 // Load the real hw.js. With an answer for api/hw it runs as on the page; otherwise only its panels are used.
 function load(answer) {
-  const page = element(), errors = [], timers = [];
+  const page = element(), errors = [], timers = [], sent = [];
   const SPECTRA = { COL, fit: () => ({ ctx, w: 200, h: 100 }), alpha: c => c, esc: t => String(t).replace(/</g, '&lt;'), MONO: '', SANS: '', REDUCE: false, isPaused: () => false, log() {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'assets', 'js', 'hw.js'), 'utf8'), {
     window: { SPECTRA }, document: { querySelector: page.querySelector, createElement: element }, location: { protocol: answer ? 'http:' : 'file:' },
     localStorage: { getItem: () => null, setItem() {} }, CSS: { escape: String }, console: { error: (...a) => errors.push(a.join(' ')) },
-    fetch: async url => ({ ok: true, json: async () => url.includes('presets') ? { boards: [{ id: 'b', name: 'Board', sensors: ['env', 'gps'] }] } : answer }),
+    fetch: async (url, options) => (options.body && sent.push(JSON.parse(options.body)), { ok: true, json: async () => url.includes('presets') ? { boards: [{ id: 'b', name: 'Board', sensors: ['env', 'gps'] }] } : answer }),
     setInterval: f => timers.push(f), setTimeout, requestAnimationFrame: f => timers.push(f),
   });
-  return { SPECTRA, page, errors, timers };
+  return { SPECTRA, page, errors, timers, sent };
 }
 const { SPECTRA } = load();
 
@@ -125,10 +125,12 @@ test('one bad panel or device does not hide the others', async () => {
 
 test('a recording says what it is doing and its button fits', async () => {
   const device = (id, state, replay) => ({ id, key: id, port: id, state, replay, rate: 1, bytes: 1, protocols: [], candidates: ['b'], native_usb: true, hello: null, sensors: [] });
-  const { page } = load({ now: 1, seq: 1, ignored: [], events: [],
+  const { page, sent } = load({ now: 1, seq: 1, ignored: [], events: [],
     devices: [device('a', 'live', true), device('b', 'ended', true), device('c', 'released', true), device('d', 'live', false), device('e', 'released', false)] });
   await new Promise(done => setTimeout(done, 20));
   const shown = page.querySelector('#hwDevs').children.map(d => [d.querySelector('.hwstats').innerHTML.match(/State<\/dt><dd>([^<]*)/)[1], d.querySelector('.hw-rel').textContent, d.querySelector('.hwmsg').hidden]);
   assert.deepEqual(JSON.parse(JSON.stringify(shown)), [['Playing recording', 'Stop', true], ['Recording ended', 'Play again', true], ['Stopped', 'Play again', true],
     ['Receiving', 'Release port', true], ['Released', 'Attach', false]]);
+  page.querySelector('#hwDevs').children.forEach(d => d.querySelector('.hw-rel').onclick());
+  assert.deepEqual(sent.map(x => x.action), ['release', 'attach', 'attach', 'release', 'attach']);
 });

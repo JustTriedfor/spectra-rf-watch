@@ -337,7 +337,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _served(self):
         # look at the file the path leads to: the same file can be asked for in many spellings
-        rel = os.path.relpath(self.translate_path(self.path), ROOT).replace(os.sep, "/")
+        try:
+            rel = os.path.relpath(self.translate_path(self.path), ROOT).replace(os.sep, "/")
+        except ValueError:  # Windows device names such as "nul" are on no drive
+            return False
         return rel == "." or (rel.split("/")[0] in SERVED and "/." not in rel)
 
     def do_POST(self):
